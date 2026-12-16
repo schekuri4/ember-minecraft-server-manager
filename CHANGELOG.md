@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.4 - 2026-12-16
+
+- Fixed missed Forge mod declarations, including Spartan Weaponry in RLCraft 2.9.3 and embedded libraries in older packs. Use **Retry installation** on an intact failed installation.
+- Corrected Fabric version checks, older Forge release selection and JavaFML metadata. Recognized supported Connector installations and specific older coremod formats.
+- Preserved identical duplicate JARs as disabled files on eligible new installations. Added checks for publisher-confirmed client-only Modrinth files, with a dependency check before making changes.
+- Kept the selected address, port and world when the Default Server Properties mod loads a first-run template. Earlier versions could start a server on all interfaces at port 25565. Review **Server Settings** on existing installations before starting them again.
+- Fixed stale Fabric launcher settings and selected Java using the complete dependency graph. Added support for the verified LWJGL3ify 3.1.0 server launcher on legacy Forge.
+- Preserved a conflicting Fabric file as disabled in eligible fresh Forge packs when both the loader and game version disagree. Skipped bundled Spark memory dumps, accepted equivalent empty directory markers in pack archives and rejected ambiguous manifest paths.
+- Recognized client-only flags in individual Forge mod tables and added exact checksum checks for client builds that crashed on dedicated servers. The last ten affected releases have passed dependency checks only and still need a live retry.
+- Added a repeatable test runner and [results for 250 ranked catalog listings](docs/MODPACK_TESTS_0.3.4.md), including restrictions and failures.
+
 ## 0.3.3 - 2026-12-16
 
 - Added an optional **Settings → Minecraft EULA** preference. Explicit acceptance can cover future servers and copies. Existing instances, imports, restores and Velocity are excluded.

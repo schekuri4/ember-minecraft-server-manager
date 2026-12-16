@@ -1,11 +1,11 @@
-import { readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { lstat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { safePath, validateRelative } from './files/safety';
 
 function unescapeProperty(value: string) { return value.replace(/\\u([a-fA-F0-9]{4})/g,(_,hex)=>String.fromCharCode(parseInt(hex,16))).replace(/\\([trnf\\:= ])/g,(_,c)=>({t:'\t',r:'\r',n:'\n',f:'\f'}[c as string] ?? c)); }
 function escapeProperty(value: string) { return value.replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/\r/g,'\\r').replace(/\t/g,'\\t').replace(/\f/g,'\\f').replace(/^ /,'\\ '); }
 function logicalLines(text: string): { text: string; original: string[] }[] {
-  const physical = text.split(/\r?\n/); if (physical.at(-1) === '') physical.pop();
+  const physical = text.split(/\r\n?|\n/); if (physical.at(-1) === '') physical.pop();
   const lines: { text: string; original: string[] }[] = [];
   for (let index = 0; index < physical.length; index++) {
     let logical = physical[index]; const original = [physical[index]];
@@ -24,15 +24,16 @@ export function parseProperties(text: string): Record<string,string> {
   return values;
 }
 export function updateProperties(text: string, changes: Record<string,string>): string {
-  const remaining=new Map(Object.entries(changes));const requested=new Map(remaining);const lines:string[]=[];
+  const requested=new Map(Object.entries(changes));const lines:string[]=[];
   for(const {text:line,original} of logicalLines(text)) {
     if (/^\s*[#!]/.test(line)) { lines.push(...original);continue; }
     const match=line.match(/^\s*((?:\\.|[^\s:=])+)/);const key=match?unescapeProperty(match[1]):'';
-    if(!requested.has(key)) {lines.push(...original);continue;}
-    // Replace the whole logical property and remove duplicates, which Java would otherwise let override it.
-    if(remaining.has(key)){lines.push(`${key}=${escapeProperty(remaining.get(key)!)}`);remaining.delete(key);}
+    if(!requested.has(key)) lines.push(...original);
   }
-  for(const [key,value] of remaining) lines.push(`${key}=${escapeProperty(value)}`);
+  // Java uses the last declaration, even if an earlier key used an
+  // unfamiliar escape. Terminate an unfinished continuation before adding it.
+  if (requested.size && (lines.at(-1)?.match(/\\+$/)?.[0].length ?? 0) % 2 === 1) lines.push('');
+  for(const [key,value] of requested) lines.push(`${key}=${escapeProperty(value)}`);
   return lines.join('\n')+'\n';
 }
 export function validateProperties(values: Record<string,string>) {
@@ -51,7 +52,49 @@ export function validateProperties(values: Record<string,string>) {
 export async function readProperties(directory: string) { try { return parseProperties(await readFile(await safePath(directory,'server.properties'),'utf8')); } catch(e) { if((e as NodeJS.ErrnoException).code==='ENOENT') return {}; throw e; } }
 export async function writeProperties(directory: string, changes: Record<string,string>) {
   validateProperties(changes); const file=await safePath(directory,'server.properties'); let text=''; try { text=await readFile(file,'utf8'); } catch(e) { if((e as NodeJS.ErrnoException).code!=='ENOENT') throw e; }
+  await replaceProperties(directory,file,updateProperties(text,changes));
+}
+
+/** Some Fabric server archives point to an old, versioned game JAR.
+ * The managed installer always downloads and verifies Mojang's server.jar.
+ * This is only used in the new installation staging directory. */
+export async function prepareFabricLauncher(directory:string) {
+  const file=await safePath(directory,'fabric-server-launcher.properties');
+  const info=await lstat(file).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  if(!info)return; // Fabric's built-in default already selects server.jar.
+  if(!info.isFile()||info.size>1024*1024)throw new Error('Invalid Fabric launcher properties.');
+  const text=await readFile(file,'utf8');
+  await replaceProperties(directory,file,updateProperties(text,{serverJar:'server.jar'}));
+}
+
+/** Default Server Properties replaces server.properties from this template
+ * during the first launch. Keep the pack's world generation and custom
+ * defaults, but never let the template change the chosen bind or world.
+ */
+export async function prepareFirstLaunchTemplate(directory:string, props:Record<string,string>, port:number) {
+  const file=await safePath(directory,'default-server.properties');
+  const info=await lstat(file).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  if (!info) return;
+  if (!info.isFile() || info.size>1024*1024) throw new Error('Invalid default-server.properties file.');
+  const marker=await safePath(directory,'local/default-used.marker');
+  if (await lstat(marker).catch(error=>{if(error.code!=='ENOENT')throw error;})) return;
+  const managed:Record<string,string>={
+    'server-ip':props['server-ip']??'127.0.0.1', 'server-port':String(port),
+    'online-mode':props['online-mode']??'true', 'enable-status':props['enable-status']??'true',
+    'enable-rcon':'false','enable-query':'false','management-server-enabled':'false',
+    'level-name':props['level-name']??'world',
+  };
+  for(const key of ['view-distance','simulation-distance','max-players','level-seed','white-list','enforce-whitelist','spawn-chunk-radius']) {
+    if(props[key]!==undefined)managed[key]=props[key];
+  }
+  validateProperties(managed);
+  const source=await readFile(file,'utf8');
+  const next=updateProperties(source,managed);
+  await replaceProperties(directory,file,next);
+}
+
+async function replaceProperties(directory:string,file:string,text:string) {
   const temporary=await safePath(directory,`.ember-properties-${randomUUID()}.tmp`);
-  try { await writeFile(temporary,updateProperties(text,changes),{encoding:'utf8',flag:'wx'});await rename(temporary,file); }
+  try { await writeFile(temporary,text,{encoding:'utf8',flag:'wx'});await rename(temporary,file); }
   finally { await rm(temporary,{force:true}).catch(()=>{}); }
 }

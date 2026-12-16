@@ -6,6 +6,8 @@ import type { InstallContext } from '../contracts';
 import type { ServerRecord, SoftwareVersion, ServerKind } from '../../shared/types';
 import { requestJson, requestText } from '../catalog/http';
 import { requiredJava, javaEnvironment, trackJavaHelper } from '../runtime/java';
+import { lwjgl3ifyLaunch } from './lwjgl3ify';
+import { prepareFabricLauncher } from '../properties';
 import { neoforgeMinecraftVersion } from './manifests';
 
 const MANIFEST = 'https://launchermeta.mojang.com/mc/game/version_manifest_v2.json';
@@ -15,6 +17,17 @@ interface MinecraftVersion { id: string; javaVersion?: { majorVersion: number };
 interface PaperBuild { id: number; channel: string; downloads: Record<string, { name: string; url: string; size: number; checksums: Record<string, string> }> }
 function token(value: string): string { if (!/^[\w.+-]{1,120}$/.test(value)) throw new Error('Invalid Minecraft or loader version.'); return encodeURIComponent(value); }
 function newest(a: SoftwareVersion, b: SoftwareVersion): number { return b.id.localeCompare(a.id, undefined, { numeric: true }); }
+
+/** Some packs specify the full Maven version, others only the Forge build.
+ * Match the exact Minecraft prefix and historical suffix in official metadata.
+ */
+export function matchForgeBuild(requested: string, minecraft: string, versions: SoftwareVersion[]): string {
+  const build = requested.startsWith(minecraft + '-') ? requested.slice(minecraft.length + 1) : requested;
+  for (const id of new Set([requested, build, build + '-' + minecraft])) {
+    if (versions.some(version => version.id === id)) return id;
+  }
+  return requested;
+}
 
 export class SoftwareInstaller {
   constructor(private readonly context: InstallContext) {}
@@ -113,6 +126,7 @@ export class SoftwareInstaller {
       progress(`Installing Fabric Loader ${server.loaderVersion}`);
       await runInstaller(java.path, ['-jar', installerPath, 'server', '-dir', stage, '-mcversion', version, '-loader', server.loaderVersion], stage, progress);
       await fs.access(path.join(stage, 'fabric-server-launch.jar'));
+      await prepareFabricLauncher(stage);
       args = ['-jar', 'fabric-server-launch.jar', 'nogui'];
       await fs.rm(installerPath, { force: true });
     } else if (kind === 'quilt') {
@@ -129,7 +143,9 @@ export class SoftwareInstaller {
       args = ['-jar', 'quilt-server-launch.jar', 'nogui'];
       await fs.rm(installerPath, { force: true });
     } else if (kind === 'forge' || kind === 'neoforge') {
-      const versions = await this.versions(kind, version); server.loaderVersion = this.chooseLoader(server.loaderVersion, versions, kind);
+      const versions = await this.versions(kind, version);
+      const requested = kind === 'forge' && server.loaderVersion ? matchForgeBuild(server.loaderVersion, version, versions) : server.loaderVersion;
+      server.loaderVersion = this.chooseLoader(requested, versions, kind);
       const fullVersion = kind === 'forge' ? `${version}-${server.loaderVersion}` : server.loaderVersion;
       const base = kind === 'forge' ? `https://maven.minecraftforge.net/net/minecraftforge/forge/${token(fullVersion)}/forge-${token(fullVersion)}` : `https://maven.neoforged.net/releases/net/neoforged/neoforge/${token(fullVersion)}/neoforge-${token(fullVersion)}`;
       const url = `${base}-installer.jar`; const installerPath = path.join(stage, `.ember-${kind}-installer.jar`);
@@ -144,7 +160,7 @@ export class SoftwareInstaller {
         const candidates = names.filter(n => n.toLowerCase().startsWith('forge-') && n.endsWith('.jar') && !n.includes('installer'));
         const preferred = candidates.find(n => n === `forge-${fullVersion}.jar`) ?? candidates.find(n => n === `forge-${fullVersion}-universal.jar`);
         if (!preferred) throw new Error('The loader installer finished without producing its expected launch files.');
-        args = ['-jar', preferred, 'nogui'];
+        args = await lwjgl3ifyLaunch(server,stage) ?? ['-jar', preferred, 'nogui'];
       }
       await fs.rm(installerPath, { force: true });
     } else throw new Error(`Automatic installation for ${kind} is not supported.`);

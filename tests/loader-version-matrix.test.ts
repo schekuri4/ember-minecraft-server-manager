@@ -3,6 +3,11 @@ import { checkCompatibility } from '../src/main/compatibility/check';
 import type { ModMetadata, ModRecord } from '../src/shared/types';
 
 const forge = { kind: 'forge' as const, minecraftVersion: '1.16.5', loaderVersion: '36.2.34', javaVersion: 8 };
+it('uses the two-part JavaFML version for Forge 31 on Minecraft 1.15.2',()=>{
+  const target={...forge,minecraftVersion:'1.15.2',loaderVersion:'31.2.56'};
+  expect(errors(target,{languageLoader:{id:'javafml',range:'[31.2,)'}})).toEqual([]);
+  expect(errors(target,{languageLoader:{id:'javafml',range:'[31.2.1,)'}})).toContainEqual(expect.objectContaining({code:'language-loader'}));
+});
 const neo = { kind: 'neoforge' as const, minecraftVersion: '1.21.1', loaderVersion: '21.1.247', javaVersion: 21 };
 function errors(server:typeof forge|typeof neo, fields:Partial<ModMetadata>){
   const metadata:ModMetadata={id:'fixture',name:'Example',version:'1',file:'fixture.jar',loader:server.kind,environment:'both',depends:{},breaks:{},provides:[],...fields};

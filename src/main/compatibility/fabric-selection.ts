@@ -15,7 +15,7 @@ export interface FabricSelection {
 }
 
 // Fabric prioritizes roots, then newer versions; version components are not limited to three.
-function compareVersions(a:string,b:string):number {
+export function compareVersions(a:string,b:string):number {
   const pattern=/^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]*))?(?:\+.*)?$/;
   const av=a.match(pattern),bv=b.match(pattern);
   if(!av||!bv)return a<b?-1:a>b?1:0;
@@ -162,7 +162,15 @@ export function selectFabricCandidates(
   };
   let resolution:SolveResult=unsupported?{status:'unknown'}:solve([...structural,...dependencies]);
   const status=resolution.status;
-  if(status!=='resolved')resolution=solve(structural);
+  // An unrelated missing mod can make the whole graph unsatisfiable.
+  // Preserve the runtime exclusions when explaining that failure: otherwise
+  // optional Java-25 libraries can be chosen alongside Java-21-only roots.
+  // Keep the original status so the fallback can never authorize startup.
+  if(status==='incompatible'){
+    const exclusions=dependencies.filter(clause=>clause.length===1&&clause[0]<0&&!candidates[-clause[0]-1].root);
+    if(exclusions.length)resolution=solve([...structural,...exclusions]);
+  }
+  if(resolution.status!=='resolved')resolution=solve(structural);
   const structuralConflict=resolution.status==='incompatible';
   const chosen=new Set<Candidate>();
   if(resolution.status==='resolved'){const state=resolution.state;candidates.forEach(candidate=>{if(state[candidate.index]===1)chosen.add(candidate);});}

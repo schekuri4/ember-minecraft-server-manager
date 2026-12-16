@@ -7,7 +7,7 @@ import { parseDocument } from 'yaml';
 import type { ModMetadata, ModRecord, ServerKind } from '../../shared/types';
 import { safePath } from '../files/safety';
 import { parseProperties } from '../properties';
-import { parseLegacyForgeClass, resolveLegacyForgeMetadata, parseLegacyCorePluginClass, parseLegacyCoreContainerClass, legacyMixinBridge, type LegacyForgeAnnotation, type LegacyForgeApi } from './forge-legacy';
+import { parseLegacyForgeClass, resolveLegacyForgeMetadata, parseLegacyCorePluginClass, parseLegacyCoreContainerClass, legacyPluginMatches, legacyMixinBridge, type LegacyForgeAnnotation, type LegacyForgeApi } from './forge-legacy';
 
 const MAX_META=2*1024*1024;
 const inspectionCache=new Map<string,{value:ModMetadata[];bytes:number}>();
@@ -70,13 +70,19 @@ function parseLegacyInfo(source:string):unknown {
     // lists, e.g. "dependencies": [minerva] or "authorList": [ZZZank].
     // Only accept simple identifiers within these specific mcmod.info fields.
     // Consume complete quoted tokens so text inside descriptions is never rewritten.
-    const tokens=/"(?:[^"\\]|\\.)*"|\u201c[0-9][0-9.-]{0,63}\u201d|[a-zA-Z_][\w.-]*|\S/g;
-    let previous='',beforePrevious='',literalList=false,start=0;
+    const tokens=/"(?:[^"\\]|\\.)*"|'[\w .-]{1,128}'|\u201c[0-9][0-9.-]{0,63}\u201d|[a-zA-Z_][\w.-]*|\S/g;
+    let previous='',beforePrevious='',literalList='',start=0;
     const parts:string[]=[];
     for(const match of normalized.matchAll(tokens)){
       const token=match[0];
-      if(token==='[')literalList=previous===':'&&['"requiredMods"','"dependencies"','"dependants"','"authorList"'].includes(beforePrevious);
-      else if(token===']'||token==='{'||token==='}')literalList=false;
+      if(token==='[')literalList=previous===':'&&['"requiredMods"','"dependencies"','"dependants"','"authorList"'].includes(beforePrevious)?beforePrevious:'';
+      else if(token===']'||token==='{'||token==='}')literalList='';
+      // Older Gson descriptors can quote an author with single quotes.
+      // Never reinterpret single-quoted IDs, dependency ranges or other fields.
+      else if(literalList==='"authorList"'&&(previous==='['||previous===',')&&token.length>2&&token.startsWith("'")&&token.endsWith("'")){
+        parts.push(normalized.slice(start,match.index),JSON.stringify(token.slice(1,-1)));
+        start=match.index+token.length;
+      }
       // Some legacy packs (e.g. GeographiCraft) use typographic quotes
       // around a numeric Minecraft version. Preserve the range verbatim.
       else if(previous===':' && beforePrevious==='"mcversion"' && token.startsWith('\u201c') && token.endsWith('\u201d')){
@@ -103,15 +109,19 @@ function parseForgeDescriptor(source:string,neoFile:boolean){
       if(neoFile||attempt>=16||!(error instanceof Error)||!error.message.startsWith('Unterminated string')||line===undefined||!Number.isSafeInteger(line)||line<0)throw error;
       const lines=source.split('\n'), first=lines[line]?.replace(/\r$/,'');
       const author=/^[ \t]*authors[ \t]*=[ \t]*"[^"\\\r\n]+$/.test(first);
-      if(!author&&!/^[ \t]*(?:credits|description)[ \t]*=[ \t]*"$/.test(first))throw error;
+      const license=/^[ \t]*license[ \t]*=[ \t]*"[^"\\\r\n\[\]{}=#]*$/.test(first);
+      const description=/^[ \t]*description[ \t]*=[ \t]*"[^"\\\r\n\[\]{}=#]*$/.test(first);
+      if(!license&&!author&&!description&&!/^[ \t]*credits[ \t]*=[ \t]*"$/.test(first))throw error;
       let value=first, end=line;
       for(;;){
-        if(++end>=lines.length||end-line>16||value.length>8192)throw error;
+        if(++end>=lines.length||end-line>(license?64:16)||value.length>8192)throw error;
         const part=lines[end].replace(/\r$/,'');
-        // Never absorb a table, assignment, comment, escape or another string.
-        const close=part.match(/^([^"\\\r\[\]{}=#]*)"[ \t]*(?:#[^\r\n]*)?$/);
+        // A literal license may quote words. Ignore only escaped quotes
+        // during boundary detection and keep the original escape sequences.
+        const checked=license?part.replace(/\\"/g,''):part;
+        const close=checked.match(/^([^"\\\r\[\]{}=#]*)"[ \t]*(?:#[^\r\n]*)?$/);
         if(author&&close?.[1]!=='')throw error;
-        if(!close&&/["\\\r\[\]{}=#]/.test(part))throw error;
+        if(!close&&/["\\\r\[\]{}=#]/.test(checked))throw error;
         value+='\\n'+part;
         if(close)break;
       }
@@ -138,7 +148,7 @@ export async function inspectJar(file: string,preferredLoader?:ServerKind,minecr
 async function inspectBuffer(data:Buffer,file:string,depth:number,preferredLoader?:ServerKind,minecraftVersion?:string,containedLegacy=false):Promise<ModMetadata[]> {
   const metadata=await entries(data,n=>['fabric.mod.json','quilt.mod.json','META-INF/mods.toml','META-INF/neoforge.mods.toml','mcmod.info','META-INF/MANIFEST.MF','META-INF/jarjar/metadata.json','plugin.yml','paper-plugin.yml','velocity-plugin.json','version.properties'].includes(n));
   const json=(key:string)=>{
-    const source=metadata.get(key)!.toString('utf8');
+    const source=metadata.get(key)!.toString('utf8').replace(/^\uFEFF/,'');
     try{return key==='mcmod.info'?parseLegacyInfo(source):JSON.parse(key==='fabric.mod.json'?escapeGsonStringControls(source):source);}
     catch(error){throw new Error(`Invalid JSON in ${file}!/${key}: ${error instanceof Error?error.message:String(error)}`);}
   };
@@ -158,6 +168,39 @@ async function inspectBuffer(data:Buffer,file:string,depth:number,preferredLoade
     }
     selected='forge';
   }
+  if(!selected&&depth===0&&preferredLoader==='forge'&&minecraftVersion==='1.20.1'){
+    // Connector's real mod descriptor is in a manifest-selected JAR, outside
+    // Forge's standard JarJar index. Verify its loader and locator as well.
+    const main=mainManifest(metadata.get('META-INF/MANIFEST.MF'));
+    const kore=main.match(/^Additional-Dependencies-Mod: (koremods-modlauncher-[\w.+-]+-mod\.jar)$/mi)?.[1];
+    if(kore&&/^Implementation-Title: koremods-modlauncher$/m.test(main)){
+      const service='META-INF/services/net.minecraftforge.forgespi.locating.IModLocator';
+      const locator='wtf.gofancy.koremods.modlauncher.bootstrap.KoremodsModLocator';
+      const location=locator.replaceAll('.','/')+'.class';
+      const files=await entries(data,n=>n===kore||n===service||n===location);
+      const bytes=files.get(kore);
+      if(bytes&&files.get(service)?.toString('utf8').trim()===locator&&files.get(location)?.subarray(0,4).toString('hex')==='cafebabe'){
+        const mods=await inspectBuffer(bytes,file,depth+1,preferredLoader,minecraftVersion);
+        if(mods.length===1&&mods[0].loader==='forge'&&mods[0].id==='koremods')return mods;
+      }
+    }
+    const embedded=main.match(/^Embedded-Dependencies-Mod: (META-INF\/jarjar\/[\w.+-]+\.jar)$/mi)?.[1];
+    const loader=main.match(/^Fabric-Loader-Version: (\d+\.\d+\.\d+)$/mi)?.[1];
+    if(embedded&&loader&&/^Automatic-Module-Name: org\.sinytra\.connector$/m.test(main)){
+      const locator='org.sinytra.connector.locator.ConnectorLocator';
+      const service='META-INF/services/net.minecraftforge.forgespi.locating.IDependencyLocator';
+      const required=[locator.replaceAll('.','/')+'.class','net/fabricmc/loader/api/FabricLoader.class'];
+      const files=await entries(data,n=>n===embedded||n===service||required.includes(n));
+      const providers=files.get(service)?.toString('utf8').split(/\r?\n/).map(s=>s.trim());
+      const bytes=files.get(embedded);
+      if(bytes&&providers?.includes(locator)&&required.every(n=>files.get(n)?.subarray(0,4).toString('hex')==='cafebabe')){
+        const [connector]=await inspectBuffer(bytes,file,depth+1,preferredLoader,minecraftVersion);
+        if(connector?.id==='connectormod'&&connector.loader==='forge'&&connector.environment!=='client'){
+          return [{...connector,connectorLoader:loader}];
+        }
+      }
+    }
+  }
   if(!selected&&preferredLoader==='forge'&&metadata.has('mcmod.info'))selected='custom';
   // A nested plain Java library can carry metadata for another ecosystem. That metadata is not loaded as a mod.
   if(depth>0&&preferredLoader&&!selected&&!containedLegacy)return [];
@@ -167,23 +210,38 @@ async function inspectBuffer(data:Buffer,file:string,depth:number,preferredLoade
   const legacyCoremods:ModMetadata[]=[];
   const legacyApis:LegacyForgeApi[]=[];
   const embeddedLegacy:ModMetadata[]=[];
+  let legacyExtractedFile:string|undefined;
   if((depth===0||containedLegacy)&&(legacyTarget||selected==='custom'||minecraftVersion===undefined&&preferredLoader==='forge')){
     const main=mainManifest(metadata.get('META-INF/MANIFEST.MF'));
     const attributes=new Map(main.split('\n').flatMap(line=>{const match=line.match(/^([^:]+):\s?(.*)$/);return match?[[match[1].toLowerCase(),match[2]] as const]:[];}));
     const modSide=attributes.get('modside'),plugin=attributes.get('fmlcoreplugin')?.trim();
-    if(containedLegacy&&!/^[\w.-]+:[\w.-]+:[\w.+-]+$/.test(attributes.get('maven-artifact')??''))return [];
-    // Forge sends a TweakClass to LaunchWrapper instead of scanning @Mod classes.
-    // Sponge's MixinPlatformAgentFMLLegacy can still inject the named core plugin.
+    if(containedLegacy){
+      // Forge 1.12 LibraryManager.extractPacked also loads pre-Maven
+      // ContainedDeps, unless a file with that basename already exists.
+      const artifact=attributes.get('maven-artifact');
+      if(artifact===undefined)legacyExtractedFile=path.posix.basename(file);
+      else if(!/^[\w.-]+:[\w.-]+:[\w.+-]+$/.test(artifact))return [];
+    }
+    // Forge delegates TweakClass JARs to LaunchWrapper. Mixin's FML agent
+    // can separately request a regular @Mod rescan and inject a core plugin.
     const mixinTweaker=legacyTarget&&minecraftVersion==='1.12.2'&&!!plugin&&attributes.get('tweakclass')==='org.spongepowered.asm.launch.MixinTweaker';
     const ignored=modSide!==undefined&&modSide!=='BOTH'&&modSide!=='SERVER'||attributes.has('tweakclass')&&!mixinTweaker||attributes.has('modtype')&&!attributes.get('modtype')!.split(',').includes('FML');
-    const scanAnnotations=!ignored&&!mixinTweaker&&(!attributes.has('fmlcoreplugin')||attributes.has('fmlcoreplugincontainsfmlmod'));
     // Forge 1.12's ITypeDiscoverer excludes Scala companion classes ending in '$'.
     const classes=ignored?new Map<string,Buffer>():await entries(data,name=>!name.startsWith('__MACOSX')&&/^[^\x09-\x0d $]+(?:\$[^\x09-\x0d ]+)?\.class$/.test(name));
+    const pluginBytes=plugin&&/^[\w$]+(?:\.[\w$]+)+$/.test(plugin)?classes.get(plugin.replaceAll('.','/')+'.class'):undefined;
+    const containsMods=attributes.has('fmlcoreplugincontainsfmlmod');
+    // The Mixin launcher may be supplied by a different JAR in the pack.
+    // Only count actual class declarations in a marked, server-eligible JAR.
+    const reparse=mixinTweaker&&!!pluginBytes&&!!plugin&&legacyPluginMatches(pluginBytes,plugin)&&containsMods&&attributes.get('forceloadasmod')?.toLowerCase()==='true';
+    const scanAnnotations=!ignored&&(mixinTweaker?reparse:!attributes.has('fmlcoreplugin')||containsMods);
     for(const [name,contents]of classes){
-      const api = minecraftVersion==='1.12.2' && name.endsWith('/package-info.class') && contents.includes('Lnet/minecraftforge/fml/common/API;');
+      const api = (minecraftVersion==='1.12.2'||minecraftVersion==='1.10.2') && name.endsWith('/package-info.class') && contents.includes('Lnet/minecraftforge/fml/common/API;');
       if(!scanAnnotations||(!api&&!contents.includes('Lnet/minecraftforge/fml/common/Mod;')))continue;
       const declarations:LegacyForgeApi[]=[];
-      try{legacyAnnotations.push(...parseLegacyForgeClass(contents,api?declarations:undefined));}catch(error){throw new Error(`Invalid legacy Forge class metadata in ${file}!/${name}: ${(error as Error).message}`);}
+      try{
+        const mods=parseLegacyForgeClass(contents,api?declarations:undefined);
+        for(const mod of mods)if(!reparse||name===mod.className.replaceAll('.','/')+'.class')legacyAnnotations.push(mod);
+      }catch(error){throw new Error(`Invalid legacy Forge class metadata in ${file}!/${name}: ${(error as Error).message}`);}
       for(const declaration of declarations)if(name===declaration.className.replaceAll('.','/')+'.class')legacyApis.push(declaration);
     }
     // Forge 1.12.2's LibraryManager follows the main manifest, not every
@@ -198,17 +256,14 @@ async function inspectBuffer(data:Buffer,file:string,depth:number,preferredLoade
         if(bytes)embeddedLegacy.push(...await inspectBuffer(bytes,`${file}!/${location}`,1,preferredLoader,minecraftVersion,true));
       }
     }
-    if(!ignored&&plugin&&/^[\w$]+(?:\.[\w$]+)+$/.test(plugin)&&(!mixinTweaker||legacyMixinBridge(classes))){
-      const pluginBytes=classes.get(`${plugin.replaceAll('.','/')}.class`);
-      if(pluginBytes){
-        const declaration=parseLegacyCorePluginClass(pluginBytes);
-        if(declaration?.className===plugin&&declaration.containers.length===1){
-          const container=declaration.containers[0],contents=classes.get(`${container.className.replaceAll('.','/')}.class`);
-          if(contents){
-            const spongeArtifact=mixinTweaker?classes.get(container.className.replaceAll('.','/')+'$SpongeForgeArtifactVersion.class'):undefined;
-            const mod=parseLegacyCoreContainerClass(contents,file,container.className,spongeArtifact);
-            if(mod)legacyCoremods.push({...mod,legacyForge:true,legacyCoremod:{plugin,container:container.className,conditional:mixinTweaker||container.conditional}});
-          }
+    if(!ignored&&plugin&&pluginBytes&&(!mixinTweaker||legacyMixinBridge(classes))){
+      const declaration=parseLegacyCorePluginClass(pluginBytes);
+      if(declaration?.className===plugin&&declaration.containers.length===1){
+        const container=declaration.containers[0],contents=classes.get(`${container.className.replaceAll('.','/')}.class`);
+        if(contents){
+          const spongeArtifact=mixinTweaker?classes.get(container.className.replaceAll('.','/')+'$SpongeForgeArtifactVersion.class'):undefined;
+          const mod=parseLegacyCoreContainerClass(contents,file,container.className,spongeArtifact);
+          if(mod)legacyCoremods.push({...mod,legacyForge:true,legacyCoremod:{plugin,container:container.className,conditional:mixinTweaker||container.conditional}});
         }
       }
     }
@@ -248,19 +303,36 @@ async function inspectBuffer(data:Buffer,file:string,depth:number,preferredLoade
     const neo=neoFile||Object.values(raw.dependencies||{}).some(items=>Array.isArray(items)&&items.some(dep=>dep?.modId==='neoforge'&&(dep.type==='required'||dep.type===undefined&&dep.mandatory===true)));
     const manifest=metadata.get('META-INF/MANIFEST.MF')?.toString('utf8')||'';
     const impl=manifest.match(/^Implementation-Version:\s*(.+)$/m)?.[1]?.trim();
+    // Some authors declare the side on the individual mod table and
+    // quote the boolean. Never mark a mixed multi-mod file as client-only.
+    const clientFlag=(value:unknown)=>value===true||value==='true';
+    const clientOnly=clientFlag(raw.clientSideOnly)||(raw.mods?.length===1 && raw.clientSideOnly===undefined &&
+      clientFlag(raw.mods[0].clientSideOnly) && !['SERVER','BOTH'].includes(raw.mods[0].side));
     for(const mod of raw.mods||[]) {
       const depends:Record<string,string|string[]>={};const breaks:Record<string,string|string[]>={};
       for(const dep of raw.dependencies?.[mod.modId]||[]) { if(dep.side==='CLIENT') continue; if(dep.type==='incompatible'||dep.type==='discouraged') { if(dep.type==='incompatible') breaks[dep.modId]=dep.versionRange||'*'; } else if(dep.type==='required'||dep.type===undefined&&(dep.mandatory===true||neo&&dep.mandatory!==false)) depends[dep.modId]=dep.versionRange||'*'; }
       const features=raw.features?.[mod.modId]||mod.features||{};const javaRange=features.javaVersion||features.java_version;if(typeof javaRange==='string')depends.java=javaRange;
       const languageLoader=typeof raw.loaderVersion==='string'?{id:String(raw.modLoader||'javafml'),range:raw.loaderVersion}:undefined;
-      result.push({id:String(mod.modId),name:String(mod.displayName||mod.modId),version:String(mod.version==='${file.jarVersion}'?impl||'unknown':mod.version||impl||'unknown'),loader:neo?'neoforge':'forge',environment:raw.clientSideOnly===true?'client':'unknown',depends,breaks,provides:[],file,languageLoader});
+      const connectorAliases=Array.isArray(mod.provides)?mod.provides.filter((v:unknown)=>typeof v==='string'&&/^[a-z][a-z0-9_-]{1,63}$/.test(v)):undefined;
+      result.push({id:String(mod.modId),name:String(mod.displayName||mod.modId),version:String(mod.version==='${file.jarVersion}'?impl||'unknown':mod.version||impl||'unknown'),loader:neo?'neoforge':'forge',environment:clientOnly?'client':'unknown',depends,breaks,provides:[],file,languageLoader,...(connectorAliases?.length?{connectorAliases}:{})});
     }
   } else if(selected==='custom') {
-    const raw=legacyAnnotations.length&&metadata.has('mcmod.info')?json('mcmod.info'):undefined;
+    const standaloneApi=minecraftVersion==='1.10.2'&&!legacyAnnotations.length&&!legacyCoremods.length&&legacyApis.length>0;
+    const raw=(legacyAnnotations.length||standaloneApi)&&metadata.has('mcmod.info')?json('mcmod.info'):undefined;
     const versionProperties=metadata.has('version.properties')?parseProperties(metadata.get('version.properties')!.toString('latin1')):undefined;
     result.push(...resolveLegacyForgeMetadata(legacyAnnotations,raw,file,{versionProperties,minecraftVersion}).map(mod=>({...mod,legacyForge:true})));
     result.push(...legacyCoremods);
+    if(legacyExtractedFile)for(const mod of result)mod.legacyExtractedFile=legacyExtractedFile;
     for(const api of legacyApis){
+      // Some 1.10.2 API libraries contain a package declaration but no
+      // @Mod class. Only expose the ID documented in that library's own
+      // descriptor, never the IDs of unrelated shaded APIs.
+      const listed=Array.isArray(raw)?raw:raw?.modList;
+      if(standaloneApi&&Array.isArray(listed)&&listed.some(entry=>entry?.modid===api.id)){
+        result.push({id:api.id,name:api.id,version:api.version,loader:'forge',legacyForge:true,
+          environment:'both',depends:{},breaks:{},provides:[],file});
+        continue;
+      }
       const owner=result.find(mod=>mod.id===api.owner);
       if(!owner||api.id===owner.id)continue;
       (owner.nested??=[]).push({id:api.id,name:api.id,version:api.version,loader:'forge',legacyForge:true,
@@ -272,7 +344,28 @@ async function inspectBuffer(data:Buffer,file:string,depth:number,preferredLoade
   if(depth<3&&nestedPaths.length) {
     if(nestedPaths.length>256) throw new Error('Too many nested mod libraries.');
     const nested=await entries(data,n=>nestedPaths.includes(n));const children:ModMetadata[]=[];
-    for(const [name,buffer]of nested) children.push(...await inspectBuffer(buffer,`${file}!/${name}`,depth+1,preferredLoader,minecraftVersion));
+    const nestedLoader=selected==='fabric'&&(preferredLoader==='forge'||preferredLoader==='neoforge')?'fabric':preferredLoader;
+    for(const [name,buffer]of nested) children.push(...await inspectBuffer(buffer,`${file}!/${name}`,depth+1,nestedLoader,minecraftVersion));
+    if(!selected&&depth===0&&preferredLoader==='neoforge'&&minecraftVersion==='1.21.1'){
+      const main=mainManifest(metadata.get('META-INF/MANIFEST.MF'));
+      const loader=main.match(/^Fabric-Loader-Version: (\d+\.\d+\.\d+)$/mi)?.[1];
+      if(loader&&/^Automatic-Module-Name: org\.sinytra\.connector$/m.test(main)){
+        const jars=json('META-INF/jarjar/metadata.json').jars;
+        const bridge=jars.filter((j:any)=>j.identifier?.group==='org.sinytra'&&j.identifier?.artifact==='connector-mod'&&
+          /^META-INF\/jarjar\/org\.sinytra\.connector-[\w.+-]+-mod\.jar$/.test(j.path));
+        const locator='org.sinytra.connector.locator.ConnectorLocator';
+        const service='META-INF/services/net.neoforged.neoforgespi.locating.IDependencyLocator';
+        const required=[locator.replaceAll('.','/')+'.class','net/fabricmc/loader/api/FabricLoader.class'];
+        const files=await entries(data,n=>n===service||required.includes(n));
+        if(bridge.length===1&&files.get(service)?.toString('utf8').trim()===locator&&
+            required.every(n=>files.get(n)?.subarray(0,4).toString('hex')==='cafebabe')){
+          const [entry]=bridge;
+          const mod=children.find(c=>c.file===file+'!/'+entry.path&&c.id==='connector'&&c.loader==='neoforge'&&
+            c.environment!=='client'&&c.version===entry.version?.artifactVersion);
+          if(mod)mod.connectorLoader=loader;
+        }
+      }
+    }
     if(result[0])result[0].nested=children;else result.push(...children);
   }
   if(!result.length&&depth===0) result.push({id:path.basename(file).replace(/\.jar(?:\.disabled)?$/,''),name:path.basename(file),version:'unknown',loader:'unknown',environment:'unknown',depends:{},breaks:{},provides:[],file});
@@ -282,9 +375,15 @@ export async function scanMods(directory:string,previous:ModRecord[]=[],preferre
   const folder=['paper','purpur','folia','velocity'].includes(preferredLoader||'')?'plugins':'mods';
   let files:string[];try{files=await readdir(await safePath(directory,folder));}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return[];throw e;}
   const records:ModRecord[]=[];
+  const present=new Set(files.map(file=>file.toLowerCase()));
   for(const file of files.filter(x=>/\.jar(?:\.disabled)?$/i.test(x)).sort()) {
     const old=previous.find(x=>x.file===file||x.file.replace(/\.disabled$/,'')===file.replace(/\.disabled$/,''));
     const mods=await inspectJar(await safePath(directory,`${folder}/${file}`),preferredLoader,minecraftVersion);
+    // inspectJar returns a copy of cached metadata. Keep the cache independent
+    // of the parent folder so the result updates after Forge's first launch.
+    for(const mod of mods)if(mod.legacyForge&&mod.nested){
+      mod.nested=mod.nested.filter(child=>!child.legacyExtractedFile||!present.has(child.legacyExtractedFile.toLowerCase()));
+    }
     for(const metadata of mods) records.push({...old,id:metadata.id,name:metadata.name,version:metadata.version,file,enabled:!file.endsWith('.disabled'),metadata,environment:metadata.environment});
   }
   return records;

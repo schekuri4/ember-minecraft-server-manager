@@ -1,5 +1,5 @@
 import semver from "semver";
-import { selectFabricCandidates, type FabricSelection } from './fabric-selection';
+import { compareVersions, selectFabricCandidates, type FabricSelection } from './fabric-selection';
 import { satisfiesMavenVersion } from './maven-version';
 import type {
   CompatibilityIssue,
@@ -8,7 +8,45 @@ import type {
   ServerRecord,
 } from "../../shared/types";
 
+// Loose npm semver interprets a fourth numeric component as a prerelease.
+// Fabric compares every component and zero-pads shorter versions instead.
+const extendedNumber = /^\d+(?:\.\d+){3,}(?:-|[+]|$)/;
+const numericVersion = /^\d+(?:\.\d+)*(?:-[\w.-]*)?(?:[+][\w.-]+)?$/;
+function extendedMatch(version: string, range: string): boolean | undefined {
+  if (!numericVersion.test(version) || version.length > 512 || range.length > 4096) return undefined;
+  const results = range.split(/\s+/).map(term => {
+    const [, operator, target] = /^(>=|<=|>|<|=|~|\^)?(.+)$/.exec(term) ?? [];
+    if (!target) return undefined;
+    if (!operator || operator==='=') {
+      if (/^[xX*]$/.test(target)) return true;
+      const prefix=/^(\d+(?:\.\d+)*)(?:\.[xX*])+$/.exec(target)?.[1];
+      if (prefix) {
+        const actual=version.split(/[+-]/,1)[0].split('.');
+        return prefix.split('.').every((part,i)=>Number(part)===Number(actual[i]??0));
+      }
+    }
+    if (!numericVersion.test(target)) return undefined;
+    const order = compareVersions(version, target);
+    switch (operator) {
+      case '>=': return order >= 0;
+      case '<=': return order <= 0;
+      case '>': return order > 0;
+      case '<': return order < 0;
+      case '^':
+      case '~': {
+        const components = (v: string) => v.split(/[+-]/, 1)[0].split('.').map(Number);
+        const actual = components(version), expected = components(target);
+        return order >= 0 && actual[0] === expected[0] &&
+          (operator === '^' || (actual[1] ?? 0) === (expected[1] ?? 0));
+      }
+      default: return order === 0;
+    }
+  });
+  return results.includes(false) ? false : results.includes(undefined) ? undefined : true;
+}
+
 function normalized(version: string): string | null {
+  if (extendedNumber.test(version)) return null;
   return (
     semver.valid(version, { loose: true }) ||
     (/^\d+(\.\d+){0,2}$/.test(version)
@@ -34,6 +72,11 @@ export function satisfiesVersion(
   range = range.trim();
   if (!range || range === "*") return true;
   if (/^[\[(]/.test(range)) return satisfiesMavenVersion(version, range);
+  // A Fabric bound such as >1.20 means >1.20.0, not npm's >1.20.x.
+  const hasShortBound = /(?:^|\s)(?:>|<=)\d+(?:\.\d+)?(?:\s|$)/.test(range);
+  if (hasShortBound || extendedNumber.test(version) || range.split(/\s+/).some(term => extendedNumber.test(term.replace(/^[<>=~^]+/, '')))) {
+    return extendedMatch(version, range);
+  }
   range = range.replace(
     /(\d+(?:\.\d+){0,2})-(?=\s|$)/g,
     (_all, v: string) => `${normalized(v) || v}-0`,
@@ -89,9 +132,15 @@ export function checkCompatibility(
 ): CompatibilityIssue[] {
   const issues: CompatibilityIssue[] = [];
   const matrix=loaderMatrix(server);
+  // Verified against ForgeModContainer and FMLModContainer.bindMetadata in
+  // Minecraft 1.10.2 Forge 12.18.3.2422 and 12.18.3.2511. This loader registers "Forge"
+  // and rewrites only these exact acceptedMinecraftVersions declarations.
+  const legacy110 = server.kind==='forge' && server.minecraftVersion==='1.10.2' && ['12.18.3.2422','12.18.3.2511'].includes(server.loaderVersion??'');
   function matches(mod:ModMetadata,id:string,version:string,range:string|string[]) {
+    if (legacy110 && mod.legacyForge && !mod.legacyCoremod && id==='minecraft' && version==='1.10.2' &&
+        typeof range==='string' && mod.legacyAcceptedMinecraft===range && ['[1.9.4]','[1.9,1.9.4]','[1.9.4,1.10)','[1.10]'].includes(range)) return true;
     if (mod.legacyCoremod?.plugin === 'zone.rong.mixinbooter.MixinBooterPlugin' && id === 'spongeforge') {
-      // MixinBooter 9.4 checks the SpongeForge release component of full
+      // MixinBooter 9.1 and 9.4 check the SpongeForge release component of full
       // Minecraft-Forge-SpongeForge[-RCn] strings, not the Minecraft prefix.
       const parts = version.split('-');
       if (parts.length > 1) version = parts.at(-1)!.startsWith('RC') ? parts.at(-2)! : parts.at(-1)!;
@@ -117,6 +166,12 @@ export function checkCompatibility(
   }
   if (server.kind === "forge")
     builtin.forge = server.loaderVersion || "unknown";
+  if (legacy110) {
+    builtin.Forge = builtin.forge;
+    // Some universal JARs have distinct optional ranges for Forge (1.10)
+    // and forge (1.11). The two identifiers are case-sensitive.
+    delete builtin.forge;
+  }
   if (server.kind === "neoforge")
     builtin.neoforge = server.loaderVersion || "unknown";
   if (server.kind === 'fabric') {
@@ -184,7 +239,20 @@ export function checkCompatibility(
         if (!selected.has(alias)) selected.set(alias, chosen);
     }
   }
+  const connectorId = server.kind==='forge' && server.minecraftVersion==='1.20.1' ? 'connectormod' :
+    server.kind==='neoforge' && server.minecraftVersion==='1.21.1' ? 'connector' : undefined;
+  const connector = connectorId
+    ? mods.find(m=>m.enabled && m.id===connectorId && m.metadata?.loader===server.kind &&
+        m.metadata.environment!=='client' && m.metadata.connectorLoader)?.metadata : undefined;
+  const translated = new Map<string,string>();
+  if (connector?.connectorLoader) {
+    for(const target of selected.values()) if(target.loader===server.kind&&target.environment!=='client')
+      for(const alias of target.connectorAliases??[]) translated.set(alias,target.version);
+    translated.set('fabricloader',connector.connectorLoader);
+    issues.push({severity:'warning',code:'connector-runtime',modId:connector.id,message:'Connector is installed. Start the server to verify that the bundled Fabric mods work with Forge.'});
+  }
   for (const mod of new Set(selected.values())) {
+    const dependencyVersion=(id:string)=>builtin[id]||selected.get(id)?.version||(mod.loader==='fabric'?translated.get(id):undefined);
     const issue = (
       severity: CompatibilityIssue["severity"],
       code: string,
@@ -207,7 +275,7 @@ export function checkCompatibility(
     if (
       mod.loader !== "unknown" &&
       mod.loader !== server.kind &&
-      !(mod.loader === "fabric" && server.kind === "quilt") &&
+      !(mod.loader === "fabric" && (server.kind === "quilt" || connector)) &&
       !(
         mod.loader === "plugin" &&
         ["paper", "purpur", "folia"].includes(server.kind)
@@ -250,10 +318,12 @@ export function checkCompatibility(
         ["javafml", "lowcodefml"].includes(language.id) &&
         server.loaderVersion
       ) {
-        // Forge 1.16 packages JavaFML with the two-part specification tag,
-        // e.g. 36.2 for 36.2.34. Its third Forge component is not part of FML.
+        // The JavaFML package implementation version is 31.2 for Forge
+        // 31.2.56 and 36.2 for 36.2.34. Modern loaders report one component.
         const javaFml=language.id==="javafml";
-        const providerVersion=server.loaderVersion.split(".").slice(0,javaFml&&/^1\.16(?:\.|$)/.test(server.minecraftVersion)?2:1).join(".");
+        const twoParts = /^1\.16(?:\.|$)/.test(server.minecraftVersion) ||
+          (server.minecraftVersion==='1.15.2' && server.loaderVersion.startsWith('31.'));
+        const providerVersion=server.loaderVersion.split(".").slice(0,javaFml&&twoParts?2:1).join(".");
         // Forge's ModFileInfo uses MavenVersionAdapter for loaderVersion too.
         // A bare version is a recommendation, whereas [version] is exact.
         const matchesLanguage=(candidate:string)=>satisfiesDependency(mod,candidate,language.range);
@@ -279,7 +349,7 @@ export function checkCompatibility(
     }
     const dependencies=[...Object.entries(mod.depends).map(([id,range])=>({id,range,required:true})),...Object.entries(mod.optionalDependencies??{}).map(([id,range])=>({id,range,required:false})),...(mod.legacyDependencyConstraints??[])];
     for (const {id, range, required} of dependencies) {
-      const found = builtin[id] || selected.get(id)?.version;
+      const found = dependencyVersion(id);
       if (!found) {
         if(!required)continue;
         // QuiltRuleDepOnly skips a dependency when all valid candidates are
@@ -323,7 +393,7 @@ export function checkCompatibility(
         );
     }
     for (const [id, range] of Object.entries(mod.breaks)) {
-      const found = builtin[id] || selected.get(id)?.version;
+      const found = dependencyVersion(id);
       if (found && matches(mod,id,found,range) === true)
         issue(
           "error",

@@ -27,7 +27,10 @@ function numeric(value: string): Item {
 function isNull(item: Item): boolean { return item.type === 'number' ? item.value === 0n : item.type === 'qualifier' ? item.value === '' : item.values.length === 0; }
 function parse(input: string): List | undefined {
   // Refuse pathological or nonportable metadata rather than infer compatibility.
-  if (!input || input.length > 256 || !/^[a-zA-Z0-9._+\-]+$/.test(input) || input === 'unknown') return undefined;
+  if (!input || input.length > 256 || input === 'unknown') return undefined;
+  // Retain the colon in game:build numeric versions. ComparableVersion
+  // treats it as a qualifier, so stripping the prefix changes the order.
+  if (!/^[a-zA-Z0-9._+\-]+$/.test(input) && !/^\d+(?:\.\d+)+:\d+(?:\.\d+)+$/.test(input)) return undefined;
   const text = input.toLowerCase(); const cached = cache.get(text); if (cached) return cached;
   const root: List = { type: 'list', values: [] }; let current = root; const stack = [root]; let digit = false; let start = 0;
   const descend = () => { const next: List = { type: 'list', values: [] }; current.values.push(next); current = next; stack.push(next); };

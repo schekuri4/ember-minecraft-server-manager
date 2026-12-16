@@ -11,6 +11,8 @@ import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { AppService } from '../src/main/service';
+import { Catalog } from '../src/main/catalog';
+import { rankedPacks, rankQueue, replaceReport } from './ranked-packs';
 import { Store } from '../src/main/store';
 import { readRuntimeConsent } from './live-server-runtimes';
 import { queryStatus, portAvailable } from '../src/main/runtime/status';
@@ -19,7 +21,7 @@ import { safePath } from '../src/main/files/safety';
 import { readProperties } from '../src/main/properties';
 import type { Provider, ServerKind } from '../src/shared/types';
 
-type Choice = {provider:Provider; projectId:string; versionId:string; title:string; release:string; loader:ServerKind; minecraftVersion:string};
+type Choice = {provider:Provider; projectId:string; versionId:string; title:string; release:string; loader:ServerKind; minecraftVersion:string; rank?:number};
 type Row = Choice & {id?:string; stage:string; error?:string; passed:boolean; startedAt:string; finishedAt?:string; port:number; mods?:number; loaderVersion?:string; java?:number; protocol?:number; advertised?:string; elapsedMs?:number; startupMs?:number; installedMs?:number; marker?:boolean; list?:boolean; cleanStop?:boolean; savedWorld?:boolean; released?:boolean; verified?:boolean;};
 const base=path.resolve('.local/hundred');
 const replay=process.argv.includes('--verified');
@@ -55,21 +57,55 @@ async function main(){
   const published:Choice[]=replay?JSON.parse(await fs.readFile('docs/verified-modpacks.json','utf8')):[];
   if(replay)assert(Array.isArray(published)&&published.length>0);
   const key=await getKey();
+  if(process.argv.includes('--ranked')){
+    assert(key&&batch&&!replay,'Set an isolated batch name and configure CurseForge for ranked runs.');
+    const offset=Number(process.env.EMBER_TEST_RANK_OFFSET??0),limit=Number(process.env.EMBER_TEST_RANK_COUNT??25);
+    assert(Number.isSafeInteger(offset)&&offset>=0&&Number.isSafeInteger(limit)&&limit>0&&limit<=200);
+    const catalog=new Catalog({getCurseforgeKey:()=>key});
+    const projects=(await Promise.all((['modrinth','curseforge'] as const).map(p=>rankedPacks(catalog,p,offset,limit)))).flat();
+    const queued=rankQueue(projects);
+    await fs.writeFile(await safePath(base,prefix+'ranking.json'),JSON.stringify(projects,null,2),{flag:'wx'});
+    await fs.writeFile(await safePath(base,prefix+'choices.json'),JSON.stringify(queued,null,2),{flag:'wx'});
+    console.log('Ranked projects',projects.length,'install candidates',queued.length);
+    assert(queued.length>0,'No install candidates');
+    if(process.argv.includes('--discover'))return;
+    process.env.EMBER_TEST_PACK_TARGET=String(queued.length);
+  }
   const root=await safePath(local,'hundred/run-'+randomUUID().slice(0,8)); await fs.mkdir(root,{recursive:true});
   const cacheRoot=await safePath(local,batch&&process.env.EMBER_TEST_PACK_ISOLATE_CACHE==='1'?'hundred/'+batch+'-cache':'install-live');
   await fs.mkdir(cacheRoot,{recursive:true});
   const store=await Store.open(root);
   store.put('settings','app',{storagePath:root,backupIntervalHours:0,googleDriveBackupEnabled:false,downloadConcurrency:7});
-  const app=new AppService(cacheRoot,store,()=>{},{pickFile:async()=>null,openFolder:async()=>{},openExternal:async()=>{},exportFile:async f=>f,getKey:()=>key,setKey:()=>{}});
+  // Listen before launch. Large Forge packs can push the marker and bind
+  // message out of the bounded console history before status verification.
+  const watching=new Map<string, {row:Row; wrongBind:boolean}>();
+  const app=new AppService(cacheRoot,store,event=>{
+    if(event.type!=='log')return;
+    const current=watching.get(event.data.serverId);
+    if(!current)return;
+    const text=event.data.text;
+    if(startupIndicator(text,current.row.loader))current.row.marker=true;
+    const bind=/\bStarting (?:minecraft )?server on ([^ ]+:\d+)\s*$/i.exec(text);
+    if(bind&&bind[1]!=='127.0.0.1:'+current.row.port)current.wrongBind=true;
+  },{pickFile:async()=>null,openFolder:async()=>{},openExternal:async()=>{},exportFile:async f=>f,getKey:()=>key,setKey:()=>{}});
   await app.initialize();
   const report=await safePath(base,prefix+'runs.json');
   console.log('Pack test report',prefix+'runs.json','observation seconds',soakSeconds);
   const rows:Row[]=await fs.readFile(report,'utf8').then(s=>JSON.parse(s)).catch(e=>{if(e.code!=='ENOENT')throw e;return []});
-  const seen=new Set(rows.map(providerId));const titles=new Set(rows.filter(r=>r.passed).map(x=>normalize(x.title)));
+  // Preserve the interrupted attempt and allocate a fresh port and directory on resume.
+  const seen=new Set(rows.filter(row=>row.finishedAt).map(providerId));const titles=new Set(rows.filter(r=>r.passed).map(x=>normalize(x.title)));
   let interrupted=false, installCount=0, turn=0;
   const active=new Set<Row>();const tasks=new Set<Promise<void>>();
+  let fatal:Error|undefined;
   let writing=Promise.resolve();
-  const save=()=>writing=writing.then(async()=>{await fs.writeFile(report+'.tmp',JSON.stringify(rows,null,2));await fs.rename(report+'.tmp',report)});
+  // A failed writer must not poison the queue, including the final save.
+  const save=()=>writing=writing.catch(()=>{}).then(async()=>{
+    const temporary=report+'.'+randomUUID()+'.tmp';
+    try {
+      await fs.writeFile(temporary,JSON.stringify(rows,null,2),{flag:'wx'});
+      await replaceReport(()=>fs.rename(temporary,report),sleep);
+    } finally { await fs.rm(temporary,{force:true}).catch(()=>{}); }
+  });
   const target = Number(process.env.EMBER_TEST_PACK_TARGET??(replay?published.length:100));
   const maxConcurrent=Number(process.env.EMBER_TEST_PACK_JOBS??2);
   assert(Number.isInteger(target)&&target>0&&target<=400&&Number.isInteger(maxConcurrent)&&maxConcurrent>=1&&maxConcurrent<=10);
@@ -103,19 +139,39 @@ async function main(){
       await phase(row,'starting');
       await app.invoke('server.update',{id,jvmArgs:['-XX:ActiveProcessorCount=3'],properties:{'simulation-distance':'4','view-distance':'4','level-name':'world','enable-status':'true','enable-query':'false','enable-rcon':'false','server-ip':'127.0.0.1'}});
       await consent();await app.invoke('server.action',{id,action:'accept-eula'});
+      const observation={row,wrongBind:false};
+      const verifyBind=async()=>{
+        const current=await readProperties(s.directory);
+        assert(!observation.wrongBind && current['server-ip']==='127.0.0.1' &&
+          +current['server-port']===row.port && current['online-mode']==='true',
+          'The test server no longer has its assigned loopback bind and online mode.');
+      };
+      watching.set(id,observation);
       const launch=Date.now();await app.invoke('server.action',{id,action:'start'});
-      while(!interrupted&&Date.now()-launch<480000){
+      let failedAt=0;
+      while(!interrupted&&Date.now()-launch<600000){
         const current=store.server(id);
+        if(observation.wrongBind){
+          if(app.runtime.isRunning(id))await app.invoke('server.action',{id,action:'kill'});
+          throw Error('A mod changed the local test bind during startup.');
+        }
         if(['crashed','stopped','failed'].includes(current.status))throw Error(current.error??'Stopped before becoming ready.');
         if(current.status==='running'&&current.runtimeVerified)break;
+        // Some failed Forge processes leave a worker thread running forever.
+        // Give the process time to exit and collect the resulting diagnostic.
+        if (!failedAt && app.runtime.logs(id).slice(-100).some(l =>
+          /(?:ERROR|FATAL).*Failed to start the minecraft server\s*$/i.test(l.text))) failedAt=Date.now();
+        if(failedAt && Date.now()-failedAt>30_000)throw Error('Minecraft reported a failed startup and did not exit.');
         await sleep(400);
       }
       assert(!interrupted&&store.server(id).status==='running'&&store.server(id).runtimeVerified,'Server did not become ready');
-      row.marker=app.runtime.logs(id).some(l=>startupIndicator(l.text,s.kind));assert(row.marker);
+      assert(row.marker,'No Minecraft startup marker was observed');
+      await verifyBind();
       // A successful first ping can precede a world-generation or mod startup failure.
       // Keep the server alive and require the independent status and command checks later.
       for(let i=0;i<soakSeconds&&!interrupted;i++){
         await sleep(1000);
+        assert(!observation.wrongBind,'A mod changed the local test bind during observation.');
         const current=store.server(id);
         if(current.status!=='running'||!app.runtime.isRunning(id))throw Error(current.error||'Server stopped during startup observation');
       }
@@ -134,10 +190,11 @@ async function main(){
       const previousLogs=new Set(app.runtime.logs(id));
       await app.invoke('server.command',{id,command:'list'});
       for(let i=0;i<100;i++){
-        if(app.runtime.logs(id).some(l=>!previousLogs.has(l)&&/There are \d+ (?:of a max of |out of |\/)|There are \d+.*players online|players online:/i.test(l.text))){row.list=true;break}
+        if(app.runtime.logs(id).some(l=>!previousLogs.has(l)&&/There are \d+ (?:of a max of |out of |\/)|There are \d+.*players online|players online:|Players currently online:\s*\[\s*\d+\s*\]|(?:^|\s)commands\.list\.players\s*$/i.test(l.text))){row.list=true;break}
         await sleep(100);
       }
       assert(row.list,'No list command response');
+      await verifyBind();
       await phase(row,'stopping');
       try {await app.invoke('server.action',{id,action:'stop'});}
       catch(error) {
@@ -148,11 +205,17 @@ async function main(){
       row.cleanStop=!app.runtime.isRunning(id)&&app.runtime.logs(id).some(l=>/Server process exited with code 0\./.test(l.text))&&store.server(id).status==='stopped';
       row.released=await portAvailable(row.port);row.savedWorld=(await fs.stat(await safePath(s.directory,'world/level.dat'))).size>0;
       assert(row.cleanStop&&row.released&&row.savedWorld);
+      await verifyBind();
       row.stage='passed';row.passed=true;
     }catch(error){row.error=safeError(error)}
     finally{
+      if(id)watching.delete(id);
       if(installing)installCount--;
       if(id&&app.runtime.isRunning(id)&&row.stage!=='stopping')await app.invoke('server.action',{id,action:'stop'}).catch(()=>{});
+      // Only the disposable server created by this run, after normal stop
+      // timed out. A forced stop can never produce a passing result.
+      if(!row.passed&&id&&app.runtime.isRunning(id)&&store.server(id).directory===path.join(root,'servers',id))
+        await app.invoke('server.action',{id,action:'kill'}).catch(()=>{});
       row.finishedAt=new Date().toISOString();row.elapsedMs=Date.now()-started;
       active.delete(row);
       if(!row.passed)titles.delete(normalize(row.title));
@@ -166,7 +229,7 @@ async function main(){
       if(await fs.stat(path.join(base,prefix+'pause')).catch(()=>null))break;
       if(installCount>=3||active.size>=maxConcurrent||passed().length+active.size>=target||os.freemem()<9*1024**3){await sleep(650);continue}
       const lists=replay?[published]:await Promise.all((batch?[prefix+'choices']:['cf-ranked','cf','mr','extra']).map(readList));
-      const choices=lists.flat().filter(c=>['modrinth','curseforge'].includes(c.provider)&&/^[\w-]+$/.test(c.projectId)&&/^[\w-]+$/.test(c.versionId)&&!seen.has(providerId(c))&&!titles.has(normalize(c.title))&&(c.provider==='modrinth'||key)&&['fabric','forge','neoforge','quilt'].includes(c.loader));
+      const choices=lists.flat().filter(c=>['modrinth','curseforge'].includes(c.provider)&&/^[\w-]+$/.test(c.projectId)&&/^[\w-]+$/.test(c.versionId)&&!seen.has(providerId(c))&&(c.rank||!titles.has(normalize(c.title)))&&(c.provider==='modrinth'||key)&&['fabric','forge','neoforge','quilt','vanilla'].includes(c.loader));
       const config=await fs.readFile(path.join(base,prefix+'tuning.json'),'utf8').then(s=>JSON.parse(s)).catch(()=>({}));
       const cfMax=config.cfMax??target;
       const mrMax=config.mrMax??target;
@@ -176,15 +239,22 @@ async function main(){
       if(!next){if(!active.size&&++noNew>=6)break;await sleep(1500);continue;}
       noNew=0;
       const {provider,projectId,versionId,title,release,loader,minecraftVersion}=next;
-      const row:Row={provider,projectId,versionId,title,release,loader,minecraftVersion,
+      const row:Row={provider,projectId,versionId,title,release,loader,minecraftVersion,rank:next.rank,
         port:portBase+rows.length,passed:false,stage:'installing',startedAt:new Date().toISOString()};
       if((await fs.statfs(base)).bavail*(await fs.statfs(base)).bsize<35*1024**3)throw Error('Keeping 35 GiB free for the host');
       seen.add(providerId(row));titles.add(normalize(row.title));rows.push(row);active.add(row);installCount++;
       await save();
-      const task=run(row).finally(()=>{tasks.delete(task)});tasks.add(task);
+      const task=run(row).catch(error=>{
+        fatal??=new Error(safeError(error));
+        interrupted=true;
+      }).finally(()=>{tasks.delete(task)});tasks.add(task);
       await sleep(200);
     }
-  }finally{await Promise.allSettled(tasks);await app.shutdown();await save();}
+  }finally{
+    await Promise.allSettled(tasks);
+    try{await app.shutdown();}finally{await save();}
+  }
+  if(fatal)throw fatal;
   console.log(JSON.stringify({attempts:rows.length,passed:passed().length,modrinth:count('modrinth'),curseforge:count('curseforge')}));
   if(passed().length<target)process.exitCode=1;
 }

@@ -16,6 +16,15 @@ const dependency = (id: string, flags: string, range = '[0,)') => `\n[[dependenc
 const record = (metadata: ModMetadata): ModRecord => ({ id: metadata.id, name: metadata.name, version: metadata.version, file: metadata.file, enabled: true, metadata });
 
 describe('Forge and NeoForge universal TOML descriptors', () => {
+  it.each(['true','"true"'])('accepts a single mod client flag written as %s',async flag=>{
+    const [entry]=await inspectJar(await jar({'META-INF/mods.toml':base+'clientSideOnly='+flag+'\nside="CLIENT"\n'}),'forge','1.20.1');
+    expect(entry.environment).toBe('client');
+  });
+  it.each(['clientSideOnly="false"\n','clientSideOnly=true\nside="BOTH"\n','side="CLIENT"\n',
+    'clientSideOnly=true\n[[mods]]\nmodId="required"\nversion="2"\n'])('does not infer the whole file is client-only for %s',async fields=>{
+    const items=await inspectJar(await jar({'META-INF/mods.toml':base+fields}),'forge','1.20.1');
+    expect(items.every(entry=>entry.environment!=='client')).toBe(true);
+  });
   it.each(['\n','\r\n'])('preserves dependency tables after repeated Dynamic Surroundings display fields (%j)',async newline=>{
     const fields='\tcredits="\n\n§6Author§r\nMore credits\n\n"\n\tauthors="§6Author§r\n"\n\tdescription="\nExample."\n';
     const source=(base+fields+dependency('library','mandatory=true','[2,)')+'[[mods]]\nmodId="other"\nversion="1"\n'+fields).replaceAll('\n',newline);
@@ -26,7 +35,18 @@ describe('Forge and NeoForge universal TOML descriptors', () => {
     expect(mods[0].depends).toEqual({library:'[2,)'});
     expect(await fs.readFile(file)).toEqual(before);
   });
-  it.each(['credits="\n[[dependencies.sample]]\n"','description="\nmandatory=false\n"','description="\n# comment\n"','description="\ntext\\n\n"','credits="\n'+'text\n'.repeat(20)+'"'])('rejects ambiguous or oversized continuations in display text (%j)',async value=>{
+  it('accepts a bounded multiline Forge license with escaped quotes and preserves dependencies',async()=>{
+    const text='license="MIT License\n'+'quoted \\"text\\"\n'.repeat(31)+'end"';
+    const source=base.replace('license="MIT"',text)+dependency('library','mandatory=true','[2,)');
+    const [mod]=await inspectJar(await jar({'META-INF/mods.toml':source}),'forge','1.16.5');
+    expect(mod.depends).toEqual({library:'[2,)'});
+  });
+  it('reads a split two-line mod description without accepting another setting',async()=>{
+    const source=base+'description = "first line.\nSecond line."\n'+dependency('forge','mandatory=true','[35,)');
+    const [mod]=await inspectJar(await jar({'META-INF/mods.toml':source}),'forge','1.16.5');
+    expect(mod.depends).toEqual({forge:'[35,)'});
+  });
+  it.each(['description="first\n[[dependencies.example]]\n"','license="text\n[[mods]]\n"','license="text\nmandatory=false\n"','license="x\n'+'y\n'.repeat(66)+'"','credits="\n[[dependencies.sample]]\n"','description="\nmandatory=false\n"','description="\n# comment\n"','description="\ntext\\n\n"','credits="\n'+'text\n'.repeat(20)+'"'])('rejects ambiguous or oversized continuations in display text (%j)',async value=>{
     await expect(inspectJar(await jar({'META-INF/mods.toml':base+value}),'forge','1.16.5')).rejects.toThrow('Unterminated string');
   });
   it.each(['\n','\r\n'])('recovers a Twilight Forest authors field with a final newline, preserving dependencies and JAR bytes (%j)',async newline=>{

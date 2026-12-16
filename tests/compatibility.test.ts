@@ -106,6 +106,19 @@ describe("Version constraints", () => {
     ["1.21.1", ">=1.21-", true],
     ["1.20.4", ">=1.21-", false],
     ["21", ">=17", true],
+    ["1.20.1", ">1.20 <1.20.5", true],
+    ["1.20", ">1.20 <1.20.5", false],
+    ["1.20.5", ">1.20 <1.20.5", false],
+    ["1.21.1", ">1.21", true],
+    ["1.21.1", "<=1.21", false],
+    ["0.12.15.4+1.21", ">=0.12.10", true],
+    ["0.12.15.4+1.21", ">=0.12.15.5", false],
+    ["0.12.15.4+1.21", "<0.12.15", false],
+    ["0.12.15", "<0.12.15.1", true],
+    ["0.12.15.0+test", "=0.12.15", true],
+    ["0.12.15.4-beta", ">=0.12.15.4", false],
+    ["0.12.15.4", ">=0.12.15 <0.12.16", true],
+    ["0.12.15.4", "~0.11.0", false],
     ["47.2.0", "[47,48)", true],
     ["48.0.0", "[47,48)", false],
     ["1.2", "(,1.0],[1.2,)", true],
@@ -119,6 +132,12 @@ describe("Version constraints", () => {
   ] as const)("%s satisfies %s = %s", (v, r, expected) =>
     expect(satisfiesVersion(v, r)).toBe(expected),
   );
+  it("keeps wildcard constraints in extended Fabric versions", () => {
+    expect(satisfiesVersion("1.20.1", ">1.20 1.21.x")).toBe(false);
+    expect(satisfiesVersion("0.12.15.4", "0.13.x")).toBe(false);
+    expect(satisfiesVersion("0.12.15.4", "0.12.X")).toBe(true);
+    expect(satisfiesVersion("0.12.15.4", "=0.12.*")).toBe(true);
+  });
   it("supports OR arrays", () =>
     expect(satisfiesVersion("1.21.1", ["1.20.1", "1.21.1"])).toBe(true));
 });

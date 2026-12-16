@@ -1,3 +1,4 @@
+import { validateLwjgl3ifyLaunch } from '../install/lwjgl3ify';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promises as fs, createWriteStream, type WriteStream } from 'node:fs';
 import path from 'node:path';
@@ -66,6 +67,7 @@ export class ProcessManager implements RuntimeService {
         if (!/^\s*eula\s*=\s*true\s*$/im.test(eula)) throw new Error('EULA acceptance has not been written to this server. Accept it in Ember first.');
       }
       if ([...this.running.values()].some(item => item.server.port === server.port) || !await portAvailable(server.port)) throw new Error(`Port ${server.port} is already in use. Choose another server port.`);
+      await validateLwjgl3ifyLaunch(server);
       await fs.access(server.launch.javaPath);
       const logDirectory = await safePath(server.directory, '.ember/logs'); await fs.mkdir(logDirectory, { recursive: true });
       await safePath(server.directory, '.ember/logs');

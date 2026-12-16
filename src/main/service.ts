@@ -61,6 +61,7 @@ import { diagnose } from "./diagnostics";
 import { readProxyProperties, writeProxyProperties } from './proxy';
 import {
   readProperties,
+  prepareFirstLaunchTemplate,
   writeProperties,
   validateProperties,
 } from "./properties";
@@ -564,7 +565,7 @@ export class AppService {
       }
       if (clientFiles.size)
         mods = await scanMods(installed.directory, previous, installed.kind, installed.minecraftVersion);
-      mods = await reconcilePackMods(installed, mods, job.warnings, this.catalog);
+      mods = await reconcilePackMods(installed, mods, job.warnings, this.catalog, 'new-pack');
       await configureVoiceChat(installed, mods, job.warnings);
       this.store.put("mods", server.id, mods);
       await fs.writeFile(
@@ -771,6 +772,9 @@ export class AppService {
             props['server-port'] = String(port);
             server = {...server, port};
             this.saveServer(server);
+          }
+          if (server.kind !== 'velocity' && mods.some(mod => mod.enabled && mod.id === 'dsp')) {
+            await prepareFirstLaunchTemplate(server.directory, props, server.port);
           }
           this.playit.beforeStart(server, props);
           await this.runtime.start(server);

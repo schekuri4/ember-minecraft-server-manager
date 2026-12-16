@@ -30,6 +30,29 @@ export function corePluginClass(options: { conditional?: boolean; classLiteral?:
   } }]);
 }
 
+export function directContainerClass(variant='normal') {
+  const pkg='net/minecraftforge/fml/common/versioning/';
+  const methods:Method[]=[];
+  for(const [name,value] of [['getModId','library'],['getVersion','2.6'],['getName','Library']]){
+    methods.push({name,descriptor:'()Ljava/lang/String;',code:pool=>join(b(19),u2(pool.string(value)),b(176))});
+  }
+  for(const name of ['getRequirements','getDependencies','getDependants']){
+    const set=name==='getRequirements';
+    const owner=set?'java/util/HashSet':'java/util/LinkedList';
+    methods.push({name,descriptor:set?'()Ljava/util/Set;':'()Ljava/util/List;',
+      code:pool=>join(b(187),u2(pool.clazz(owner)),b(89,183),u2(pool.method(owner,'<init>','()V')),
+        variant==='dynamic'&&set?b(87,1):b(),b(176))});
+  }
+  const artifact=pkg+'DefaultArtifactVersion';
+  methods.push({name:'getProcessedVersion',descriptor:'()L'+pkg+'ArtifactVersion;',code:pool=>join(
+    b(187),u2(pool.clazz(artifact)),b(89,19),u2(pool.string(variant==='version'?'1.0':'2.6')),b(183),
+    u2(pool.method(artifact,'<init>','(Ljava/lang/String;)V')),b(176))});
+  const range=pkg+'VersionRange';
+  methods.push({name:'acceptableMinecraftVersionRange',descriptor:'()L'+range+';',code:pool=>join(
+    b(19),u2(pool.string('[1.12,1.13)')),b(184),u2(pool.method(variant==='parser'?'other/Parser':range,'createFromVersionSpec','(Ljava/lang/String;)L'+range+';')),b(176))});
+  return classFile('example/CoreContainer','java/lang/Object',variant==='interface'?[]:['net/minecraftforge/fml/common/ModContainer'],methods);
+}
+
 export function mixinBridgeClasses() {
   const tweaker = 'org/spongepowered/asm/launch/MixinTweaker';
   const agent = 'org/spongepowered/asm/launch/platform/MixinPlatformAgentFMLLegacy';
@@ -42,7 +65,7 @@ export function mixinBridgeClasses() {
   };
 }
 
-export function coreContainerClass(options: { className?: string; id?: string; noId?: boolean; noVersion?: boolean; wrongSuperclass?: boolean; dynamicGetter?: boolean; unknownMutation?: boolean; dependencies?: boolean; branch?: boolean; handlers?: boolean; decoyLiteral?: boolean; overwrite?: boolean; displayFields?:boolean; dynamicRequirements?:boolean; minecraftRange?:string; unexpectedCall?:boolean } = {}) {
+export function coreContainerClass(options: { className?: string; id?: string; noId?: boolean; noVersion?: boolean; staticField?: 'modId'|'version'; wrongSuperclass?: boolean; dynamicGetter?: boolean; unknownMutation?: boolean; dependencies?: boolean; branch?: boolean; handlers?: boolean; decoyLiteral?: boolean; overwrite?: boolean; displayFields?:boolean; dynamicRequirements?:boolean; minecraftRange?:string; unexpectedCall?:boolean } = {}) {
   const owner = 'net/minecraftforge/fml/common/ModMetadata', dummy = 'net/minecraftforge/fml/common/DummyModContainer';
   const methods: Method[] = [{ name: '<init>', descriptor: '()V', handlers: options.handlers, code(pool) {
     const output = [join(b(42, 187), u2(pool.clazz(owner)), b(89, 183), u2(pool.method(owner, '<init>', '()V')), b(183), u2(pool.method(dummy, '<init>', `(L${owner};)V`)), b(42, 182), u2(pool.method(dummy, 'getMetadata', `()L${owner};`)), b(76))];
@@ -52,6 +75,11 @@ export function coreContainerClass(options: { className?: string; id?: string; n
     if (!options.noId) output.push(field('modId', options.id || 'realcore'));
     output.push(field('name', 'Real Core'));
     if (!options.noVersion) output.push(field('version', '0.12.0'));
+    if (options.staticField) {
+      output.push(join(b(43,178),u2(pool.field('example/Reference','VERSION','Ljava/lang/String;')),b(181),
+        u2(pool.field(owner,options.staticField,'Ljava/lang/String;')),b(43,3,181),u2(pool.field(owner,'useDependencyInformation','Z')),
+        b(42,179),u2(pool.field('example/CoreContainer','instance','Lexample/CoreContainer;'))));
+    }
     if (options.overwrite) output.push(join(b(43, 184), u2(pool.method('example/Dynamic', 'id', '()Ljava/lang/String;')), b(181), u2(pool.field(owner, 'modId', 'Ljava/lang/String;'))));
     if (options.unknownMutation) output.push(join(b(43, 184), u2(pool.method('example/Dynamic', 'mutate', `(L${owner};)V`))));
     if (options.dependencies) output.push(join(b(43, 1, 181), u2(pool.field(owner, 'requiredMods', 'Ljava/util/Set;'))));

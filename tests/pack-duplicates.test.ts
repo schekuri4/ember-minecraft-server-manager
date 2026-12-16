@@ -42,6 +42,21 @@ describe('dependency-based pack repairs',()=>{
       expect(planPackRepairs(server,[{...a,metadata:{...a.metadata!,...metadata}},b,needs('[1.119,)')])).toEqual([]);
     }
   });
+  it('requires a single verified pin and preserves each embedded library at the same or a newer version',()=>{
+    const [old,chosen]=copies();
+    const pins=new Set([chosen.file]);
+    const children=(version:string,id='library')=>[mod(id,version).metadata!];
+    old.metadata!.nested=children('1.1');
+    chosen.metadata!.nested=children('1.2');
+    expect(planPackRepairs(server,[old,chosen],pins)[0].keep).toBe(chosen);
+    expect(planPackRepairs(server,[old,chosen],new Set([old.file,chosen.file]))).toEqual([]);
+    expect(planPackRepairs(server,[old,chosen],new Set([old.file]))).toEqual([]);
+    expect(planPackRepairs(server,[old,chosen,needs('[1.119,)')])).toEqual([]);
+    for(const nested of [children('1.2','other'),[],children('1.0'),children('unknown'),[...children('1.1'),...children('1.1')]]){
+      chosen.metadata!.nested=nested;
+      expect(planPackRepairs(server,[old,chosen],pins)).toEqual([]);
+    }
+  });
   it('never performs automatic repairs on a verified, accepted or unmanaged installation',()=>{
     for(const change of [{provider:undefined},{versionId:undefined},{lastPlayed:'2026-01-01'},{runtimeVerified:true},{eulaAccepted:true}]){
       expect(planPackRepairs({...server,...change},[...copies(),needs('[1.119,)')])).toEqual([]);

@@ -86,6 +86,31 @@ describe('provider pack ZIP conventions', () => {
     await extractZip(pack, out, { modpack: true });
     expect(await fs.readFile(path.join(out, 'overrides', 'a.txt'), 'utf8')).toBe('inside');
   });
+  it('skips Spark diagnostic dumps only in modpacks and accounts for their bytes and entries', async () => {
+    const name='overrides/config/spark/heap-2025-01-01_00.00.00.hprof';
+    const pack=await archive([[name,'test'],['overrides/config/spark/config.json','{}']]);
+    const out=path.join(root,'pack');
+    let skipped=0;
+    await extractZip(pack,out,{modpack:true,onSkippedHeapDump:()=>skipped++});
+    expect(skipped).toBe(1);
+    await expect(fs.stat(path.join(out,name))).rejects.toMatchObject({code:'ENOENT'});
+    expect(await fs.readFile(path.join(out,'overrides/config/spark/config.json'),'utf8')).toBe('{}');
+    await expect(extractZip(pack,path.join(root,'bytes'),{modpack:true,maxBytes:3})).rejects.toThrow(/limits/);
+    await expect(extractZip(pack,path.join(root,'entries'),{modpack:true,maxEntries:1})).rejects.toThrow(/too many/);
+    await extractZip(pack,path.join(root,'restore'));
+    expect(await fs.readFile(path.join(root,'restore',name),'utf8')).toBe('test');
+  });
+  it('accepts case-only empty directory aliases in packs without merging files or crossing prefixes', async () => {
+    const pack=await archive([['overrides/Config/'],['overrides/config/'],['overrides/Config/value','inside']]);
+    await expect(extractZip(pack,path.join(root,'strict'))).rejects.toThrow(/duplicate/);
+    await expect(extractZip(pack,path.join(root,'limited'),{modpack:true,maxEntries:2})).rejects.toThrow(/too many/);
+    await expect(extractZip(pack,path.join(root,'prefix'),{modpack:true,stripPrefix:'overrides/Config'})).rejects.toThrow(/duplicate/);
+    const out=path.join(root,'safe');
+    await extractZip(pack,out,{modpack:true});
+    expect(await fs.readFile(path.join(out,'overrides','Config','value'),'utf8')).toBe('inside');
+    const mixed=await archive([['config','value'],['CONFIG/']]);
+    await expect(extractZip(mixed,path.join(root,'mixed'),{modpack:true})).rejects.toThrow(/duplicate/);
+  });
   it('coalesces case-only aliases of identical pack assets and counts every extracted byte', async () => {
     const pack = await archive([['overrides/config/Veinminer/lib.jar', 'identical'], ['overrides/config/veinminer/lib.jar', 'identical']]);
     await expect(extractZip(pack, path.join(root, 'strict'))).rejects.toThrow(/duplicate/);

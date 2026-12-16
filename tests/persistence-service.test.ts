@@ -290,10 +290,19 @@ describe("Properties and IPC validation", () => {
     ['java.lang.NoSuchMethodError: sun.security.util.ManifestEntryVerifier.<init>(Ljava/util/jar/Manifest;)V','legacy-forge-java'],
     ['Caused by: java.lang.NoClassDefFoundError: net/minecraft/class_746','client'],
     ['java.lang.ClassNotFoundException: net.minecraft.class_1044','client'],
+    ['java.lang.ClassNotFoundException: net.minecraft.class_437','client'],
+    ['[Stuck Thread Watcher/WARN] [AllTheLeaks/]: Seems like server is stuck while trying to close.','stuck-shutdown'],
     ['You should only ever see this error message once per world.','first-world-restart'],
   ])('reports the observed startup failure %s',(sample,id)=>{
     expect(diagnose(['Reading eula.txt',sample])[0]).toMatchObject({id,evidence:sample});
     expect(diagnose(['ClassNotFoundException: net.minecraft.class_3100'])).toHaveLength(0);
+  });
+  it('names a failed loader entry point only beside a client class error',()=>{
+    const client='Caused by: java.lang.NoClassDefFoundError: net/minecraft/class_437';
+    const mod="Could not execute entrypoint stage 'main' due to errors, provided by 'macrokeybinds' at 'entry'!";
+    expect(diagnose([mod,client])[0].title).toContain('macrokeybinds');
+    expect(diagnose([client,mod])[0].title).not.toContain('macrokeybinds');
+    expect(diagnose([mod,...Array(26).fill('unrelated'),client])[0].title).not.toContain('macrokeybinds');
   });
   it("explains errors with evidence rather than certainty", () => {
     const d = diagnose(["MixinApplyError: test mixin failed"]);

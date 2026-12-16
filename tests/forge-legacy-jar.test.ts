@@ -3,10 +3,11 @@ import { promises as fs, createWriteStream } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import yazl from 'yazl';
-import { inspectJar } from '../src/main/compatibility/metadata';
+import { inspectJar, scanMods } from '../src/main/compatibility/metadata';
+import { matchesMixinBooterContainer } from '../src/main/compatibility/forge-legacy';
 import { checkCompatibility } from '../src/main/compatibility/check';
 import { legacyForgeClass } from './helpers/legacy-forge-class';
-import { coreContainerClass, corePluginClass, mixinBridgeClasses } from './helpers/legacy-core-class';
+import { coreContainerClass, corePluginClass, directContainerClass, mixinBridgeClasses } from './helpers/legacy-core-class';
 import { ModTransactions } from '../src/main/compatibility/transactions';
 import type { BackupService, CatalogService, DownloadService } from '../src/main/contracts';
 import type { ModMetadata,ModRecord,ServerRecord } from '../src/shared/types';
@@ -18,6 +19,17 @@ async function jar(entries:Record<string,string|Buffer>){const file=path.join(ro
 const record=(metadata:ModMetadata):ModRecord=>({id:metadata.id,name:metadata.name,version:metadata.version,file:metadata.file,enabled:true,metadata});
 const server={kind:'forge' as const,minecraftVersion:'1.12.2',loaderVersion:'14.23.5.2860',javaVersion:8};
 describe('legacy Forge archive inspection',()=>{
+  it('accepts single-quoted legacy author names without changing the JAR or its dependency constraints',async()=>{
+    const source='[{"modid":"pipe","name":"Pipe","authorList":[\'Davenonymous\', "A", \'Test Author\'],"requiredMods":[support],"useDependencyInformation":true}]';
+    const file=await jar({'mcmod.info':source,'example/RealMod.class':legacyForgeClass({modid:'pipe'})});
+    const before=await fs.readFile(file);
+    expect(await inspectJar(file,'forge','1.12.2')).toMatchObject([{id:'pipe',name:'Pipe',depends:{support:'*'}}]);
+    expect(await fs.readFile(file)).toEqual(before);
+  });
+  it.each(['"authorList":[\'no end]','"requiredMods":[\'bad\']','"name":\'Quoted\''])('keeps rejecting unsupported single quotes in %s',async field=>{
+    const file=await jar({'mcmod.info':'[{"modid":"pipe",'+field+'}]','example/RealMod.class':legacyForgeClass({modid:'pipe'})});
+    await expect(inspectJar(file,'forge','1.12.2')).rejects.toThrow(/Invalid JSON/);
+  });
   it.each(['','META-INF/libraries/'])('reads an explicitly contained Maven coremod at %s with a constant Minecraft constraint',async prefix=>{
     const content=await fs.readFile(await jar({'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nMaven-Artifact: org.example:core:0.12.0\nFMLCorePlugin: example.CorePlugin\n\n',
       'example/CorePlugin.class':corePluginClass(),'example/CoreContainer.class':coreContainerClass({minecraftRange:'[1.12,1.13)'})}));
@@ -29,10 +41,105 @@ describe('legacy Forge archive inspection',()=>{
     const [other]=await inspectJar(await jar({...parent,[prefix+'core.jar']:content}),'forge','1.12.2');
     expect(checkCompatibility([record(other)],server).some(i=>i.severity==='error'&&i.dependencyId==='realcore')).toBe(true);
   });
+  it('recognizes pre-Maven ContainedDeps and defers to the actual extracted file on a rescan',async()=>{
+    const inner=await fs.readFile(await jar({'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nFMLCorePlugin: example.CorePlugin\n\n',
+      'example/CorePlugin.class':corePluginClass(),'example/CoreContainer.class':coreContainerClass({})}));
+    const outer=await jar({'example/Mod.class':legacyForgeClass({modid:'parent',dependencies:'required-after:realcore@[0.12,)'}),
+      'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nContainedDeps: core.jar\n\n','core.jar':inner});
+    await fs.mkdir(path.join(root,'mods'));
+    await fs.rename(outer,path.join(root,'mods','parent.jar'));
+    const core=path.join(root,'mods','Core.jar');
+    const scan=()=>scanMods(root,[],'forge','1.12.2');
+    expect((await scan())[0].metadata?.nested).toMatchObject([{id:'realcore',legacyExtractedFile:'core.jar'}]);
+    await fs.writeFile(core,inner);
+    const extracted=await scan();
+    expect(extracted.find(m=>m.id==='parent')?.metadata?.nested).toEqual([]);
+    expect(checkCompatibility(extracted,server).filter(i=>i.severity==='error')).toEqual([]);
+    await fs.copyFile(await jar({'example/Other.class':legacyForgeClass({modid:'other'})}),core);
+    expect(checkCompatibility(await scan(),server).some(i=>i.code==='missing-dependency'&&i.dependencyId==='realcore')).toBe(true);
+    await fs.unlink(core);
+    expect(checkCompatibility(await scan(),server).filter(i=>i.severity==='error')).toEqual([]);
+  });
+  it('tolerates one leading UTF-8 byte order mark without rewriting strings or masking syntax errors',async()=>{
+    const data=JSON.stringify({id:'example',schemaVersion:1,version:'1',name:'A\uFEFFB'});
+    const good=await jar({'fabric.mod.json':'\uFEFF'+data});
+    expect((await inspectJar(good,'fabric','1.20.1'))[0].name).toBe('A\uFEFFB');
+    const bad=await jar({'fabric.mod.json':'\uFEFF'+data+'}'});
+    await expect(inspectJar(bad,'fabric','1.20.1')).rejects.toThrow(/Invalid JSON/);
+  });
+  it('applies the exact 1.10.2 Forge aliases without broadening other intervals or versions',()=>{
+    const target={...server,minecraftVersion:'1.10.2',loaderVersion:'12.18.3.2511'};
+    const mod:ModMetadata={id:'example',name:'Example',version:'1',file:'a.jar',loader:'forge',legacyForge:true,
+      depends:{Forge:'[12.18.1,)'},environment:'both',breaks:{},provides:[]};
+    for(const range of ['[1.9.4]','[1.9,1.9.4]','[1.9.4,1.10)','[1.10]']){
+      mod.depends.minecraft=range;
+      mod.legacyAcceptedMinecraft=undefined;
+      expect(checkCompatibility([record(mod)],target).some(i=>i.code==='dependency-version')).toBe(true);
+      mod.legacyAcceptedMinecraft=range;
+      expect(checkCompatibility([record(mod)],target).filter(i=>i.severity==='error')).toEqual([]);
+    }
+    expect(checkCompatibility([record(mod)],server).some(i=>i.severity==='error'&&i.dependencyId==='Forge')).toBe(true);
+    mod.depends.minecraft='[1.9,1.10]';
+    mod.depends.Forge='[12.18.3.2600,)';
+    expect(checkCompatibility([record(mod)],target).filter(i=>i.code==='dependency-version')).toHaveLength(2);
+  });
+  it.each(['normal','interface','version','dynamic','parser'])('requires matching literal core container getters and empty collections (%s)',async variant=>{
+    const file=await jar({'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nFMLCorePlugin: example.CorePlugin\n\n',
+      'example/CorePlugin.class':corePluginClass(),'example/CoreContainer.class':directContainerClass(variant)});
+    const mods=await inspectJar(file,'forge','1.12.2');
+    if(variant==='normal')expect(mods).toMatchObject([{id:'library',version:'2.6',depends:{minecraft:'[1.12,1.13)'}}]);
+    else expect(mods.some(m=>m.id==='library')).toBe(false);
+  });
+  it.each(['modId','version'] as const)('does not invent an ID or version from a static %s field',async staticField=>{
+    const file=await jar({'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nFMLCorePlugin: example.CorePlugin\n\n',
+      'example/CorePlugin.class':corePluginClass(),'example/CoreContainer.class':coreContainerClass({staticField})});
+    const mods=await inspectJar(file,'forge','1.10.2');
+    if(staticField==='version')expect(mods).toMatchObject([{id:'realcore',version:'unknown'}]);
+    else expect(mods.some(m=>m.legacyCoremod)).toBe(false);
+  });
   it('does not trust an arbitrary class called by the Minecraft range getter',async()=>{
     const file=await jar({'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nFMLCorePlugin: example.CorePlugin\n\n',
       'example/CorePlugin.class':corePluginClass(),'example/CoreContainer.class':coreContainerClass({minecraftRange:'[1.12,1.13)',unexpectedCall:true})});
     expect((await inspectJar(file,'forge','1.12.2')).some(m=>m.id==='realcore')).toBe(false);
+  });
+  it('requires a matching descriptor for standalone 1.10.2 API libraries',async()=>{
+    const api=legacyForgeClass({owner:'Author',provides:'independent',apiVersion:'2.4.3'},
+      {className:'example/api/package-info',descriptor:'Lnet/minecraftforge/fml/common/API;'});
+    for(const id of ['independent','unrelated']){
+      const file=await jar({'example/api/package-info.class':api,'mcmod.info':JSON.stringify([{modid:id,version:'ignored'}])});
+      const mods=await inspectJar(file,'forge','1.10.2');
+      expect(mods.some(m=>m.id==='independent'&&m.version==='2.4.3')).toBe(id==='independent');
+      expect((await inspectJar(file,'forge','1.12.2')).some(m=>m.id==='independent')).toBe(false);
+    }
+  });
+  it('does not widen an explicit Minecraft dependency that matches a rewritten accepted range',async()=>{
+    const target={...server,minecraftVersion:'1.10.2',loaderVersion:'12.18.3.2511'};
+    for (const strict of [true,false]){
+      const file=await jar({'example/RealMod.class':legacyForgeClass({modid:'example',version:'1',
+        acceptedMinecraftVersions:'[1.9.4]',dependencies:strict?'required-after:minecraft@[1.9.4]':''})});
+      const mods=await inspectJar(file,'forge','1.10.2');
+      expect(mods).toHaveLength(1);
+      expect(checkCompatibility(mods.map(record),target).some(i=>i.code==='dependency-version')).toBe(strict);
+    }
+  });
+  it('requires each known MixinBooter container to be paired with its own dependency parser',()=>{
+    const pairs=[
+      ['81ac8a677c8a541cfc40dd34e14b68fbdaaeda3a18aacf5537dbd8b08f7cf245','13a1b31fe8efc8086053ffa8086cf877cf4af205b21d149826e317b18f5169a5'],
+      ['96a2a74da6e6dcc9a90dbd012b44a2377802015d850effea0c73c6633e899365','99ba9fd04b8897379e8dad516abdf4c0afe0af46782b72ea4e7d603276de2a62']
+    ];
+    for(const [container,companion] of pairs){
+      expect(matchesMixinBooterContainer(container,companion)).toBe(true);
+      expect(matchesMixinBooterContainer(container,'0'.repeat(64))).toBe(false);
+    }
+    expect(matchesMixinBooterContainer(pairs[0][0],pairs[1][1])).toBe(false);
+  });
+  it('does not mix 1.10 and 1.11 optional loader constraints',()=>{
+    const target={...server,minecraftVersion:'1.10.2',loaderVersion:'12.18.3.2422'};
+    const mod:ModMetadata={id:'both',name:'Both',version:'1',file:'both.jar',loader:'forge',legacyForge:true,
+      legacyAcceptedMinecraft:'[1.10]',depends:{minecraft:'[1.10]'},optionalDependencies:{Forge:'[12.18.2.2116,)',forge:'[13.20,)'},environment:'both',breaks:{},provides:[]};
+    expect(checkCompatibility([record(mod)],target).filter(i=>i.severity==='error')).toEqual([]);
+    mod.depends.forge='[13.20,)';
+    expect(checkCompatibility([record(mod)],target)).toContainEqual(expect.objectContaining({code:'missing-dependency',dependencyId:'forge'}));
   });
   it.each(['owner','wrong'])('uses only a package-level API declaration from its owner (%s)',async owner=>{
     const api=legacyForgeClass({owner,provides:'exampleapi',apiVersion:'1.1.0'},{className:'example/api/package-info',descriptor:'Lnet/minecraftforge/fml/common/API;'});
@@ -144,6 +251,46 @@ describe('legacy Forge archive inspection',()=>{
     ]) {
       expect((await inspectJar(await jar(files),'forge','1.12.2')).some(mod=>mod.id==='realcore'||mod.id==='unused')).toBe(false);
     }
+  });
+  describe('regular mods in 1.12.2 Mixin tweaker archives',()=>{
+    const header='Manifest-Version: 1.0\r\nTweakClass: org.spongepowered.asm.launch.MixinTweaker\r\nFMLCorePlugin: example.CorePlugin\r\nFMLCorePluginContainsFMLMod: true\r\nForceLoadAsMod: true\r\n';
+    const entries=(manifest=header,version='1.5.3')=>({
+      'META-INF/MANIFEST.MF':manifest+'\r\n',
+      'example/CorePlugin.class':corePluginClass({noContainer:true}),
+      'example/RealMod.class':legacyForgeClass({modid:'examplelibrary',version,acceptedMinecraftVersions:'[1.12.2]'}),
+      'mcmod.info':'[{"modid":"examplelibrary","name":"Example","version":"1.0"},{"modid":"decoy"}]'
+    });
+    const addon=record({id:'addon',name:'Addon',version:'1',file:'addon.jar',loader:'forge',legacyForge:true,environment:'both',provides:[],depends:{examplelibrary:'[1.5.1,)'},breaks:{}});
+    it.each([true,false])('rescans the real @Mod class whether the launcher is bundled or shared (%s)',async bundled=>{
+      const mods=await inspectJar(await jar({...entries(header.replace('AsMod: true','AsMod: TrUe')),...(bundled?mixinBridgeClasses():{})}),'forge','1.12.2');
+      expect(mods).toMatchObject([{id:'examplelibrary',version:'1.5.3',legacyForge:true}]);
+      expect(checkCompatibility([addon,...mods.map(record)],server).filter(i=>i.severity==='error')).toEqual([]);
+      expect(checkCompatibility([addon,{...record(mods[0]),enabled:false}],server)).toContainEqual(expect.objectContaining({severity:'error',dependencyId:'examplelibrary'}));
+    });
+    it('still rejects real version mismatches',async()=>{
+      const mods=await inspectJar(await jar(entries(header,'1.5.0')),'forge','1.12.2');
+      expect(checkCompatibility([addon,...mods.map(record)],server)).toContainEqual(expect.objectContaining({code:'dependency-version',dependencyId:'examplelibrary'}));
+    });
+    it('keeps the plugin container and regular mod as separate declarations',async()=>{
+      const file=await jar({...entries(),...mixinBridgeClasses(),'example/CorePlugin.class':corePluginClass(),'example/CoreContainer.class':coreContainerClass()});
+      expect((await inspectJar(file,'forge','1.12.2')).map(m=>m.id).sort()).toEqual(['examplelibrary','realcore']);
+    });
+    it('rejects inactive, client-only, fake, misplaced and unrelated classes',async()=>{
+      const {'example/CorePlugin.class':plugin,...noPlugin}=entries();
+      const {'example/RealMod.class':main,...noMod}=entries();
+      for (const bad of [noPlugin,noMod,{...noMod,'fake/RealMod.class':main},
+        {...entries(),'example/CorePlugin.class':corePluginClass({className:'example/Wrong'})},
+        entries(header.replace('AsMod: true','AsMod: false')),
+        entries(header.replace('FMLCorePluginContainsFMLMod','Unrelated')),
+        entries(header.replace('MixinTweaker','OtherTweaker')),
+        entries(header+'ModSide: CLIENT\r\n'),entries(header+'ModType: OTHER\r\n'),
+        entries(header.replace('ForceLoadAsMod: true','\r\nName: section\r\nForceLoadAsMod: true'))
+      ]){
+        const mods=await inspectJar(await jar(bad),'forge','1.12.2');
+        expect(mods.some(m=>m.id==='examplelibrary')).toBe(false);
+        expect(checkCompatibility([addon,...mods.map(record)],server)).toContainEqual(expect.objectContaining({code:'missing-dependency',dependencyId:'examplelibrary'}));
+      }
+    });
   });
   it('compares the SpongeForge release component only when MixinBooter requests it',()=>{
     const versionCheck:ModMetadata={id:'mixinbooter',name:'MixinBooter',file:'loader.jar',version:'9.4',loader:'forge',environment:'unknown',depends:{},optionalDependencies:{spongeforge:'[7.4.8,)'},breaks:{},provides:[],legacyCoremod:{plugin:'zone.rong.mixinbooter.MixinBooterPlugin',container:'Container',conditional:true}};

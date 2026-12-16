@@ -213,6 +213,10 @@ export function resolveLegacyForgeMetadata(annotations: LegacyForgeAnnotation[],
     } else dependencies.push(...annotationDependencies(annotation.dependencies || ''));
     let minecraft = annotation.acceptedMinecraftVersions;
     if (/^1\.12(?:\.|$)/.test(options.minecraftVersion || '') && ['[1.12]', '[1.12.1]', '[1.12,1.12.1]'].includes(minecraft || '')) minecraft = '[1.12,1.12.2]';
+    // The 1.10.2 FML alias rewrite applies to the annotation only. Keep
+    // an identical explicit dependency strict even if the two are coalesced.
+    const legacyAcceptedMinecraft = options.minecraftVersion==='1.10.2' &&
+      !dependencies.some(d=>d.id==='minecraft'&&d.range===minecraft) ? minecraft : undefined;
     if (minecraft) dependencies.push({ id: 'minecraft', range: minecraft, required: true });
     const depends: Record<string, string> = Object.create(null), optionalDependencies: Record<string, string> = Object.create(null);
     const legacyDependencyConstraints: LegacyDependency[] = [];
@@ -221,7 +225,7 @@ export function resolveLegacyForgeMetadata(annotations: LegacyForgeAnnotation[],
       if (target[dependency.id] === undefined) target[dependency.id] = dependency.range;
       else if (target[dependency.id] !== dependency.range && !legacyDependencyConstraints.some(other => other.id === dependency.id && other.range === dependency.range && other.required === dependency.required)) legacyDependencyConstraints.push(dependency);
     }
-    return { id, name, version, loader: 'forge', environment: annotation.clientSideOnly ? 'client' : annotation.serverSideOnly ? 'server' : 'both', depends, optionalDependencies, legacyDependencyConstraints, breaks: {}, provides: [], file };
+    return { id, name, version, loader: 'forge', environment: annotation.clientSideOnly ? 'client' : annotation.serverSideOnly ? 'server' : 'both', depends, optionalDependencies, legacyDependencyConstraints, ...(legacyAcceptedMinecraft ? {legacyAcceptedMinecraft} : {}), breaks: {}, provides: [], file };
   });
 }
 
@@ -288,7 +292,7 @@ function coreInstructions(code: Buffer): Instruction[] | undefined {
     else if ([17, 19, 20, 178, 179, 180, 181, 182, 183, 184, 187, 189, 192, 193].includes(opcode)) operand = reader.u2();
     else if ([153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 198, 199].includes(opcode)) { const relative = reader.take(2).readInt16BE(0); target = offset + relative; }
     else if (opcode === 185) { operand = reader.u2(); reader.take(2); }
-    else if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 26, 27, 28, 29, 42, 43, 44, 45, 59, 60, 61, 62, 75, 76, 77, 78, 83, 87, 89, 172, 176, 177].includes(opcode)) return undefined;
+    else if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 26, 27, 28, 29, 42, 43, 44, 45, 59, 60, 61, 62, 75, 76, 77, 78, 83, 87, 89, 172, 176, 177, 191].includes(opcode)) return undefined;
     output.push({ offset, opcode, operand, target, next: reader.offset });
   }
   const offsets = new Set(output.map(item => item.offset)); if (output.some(item => item.target !== undefined && !offsets.has(item.target))) invalid('branch target outside method instructions');
@@ -296,12 +300,18 @@ function coreInstructions(code: Buffer): Instruction[] | undefined {
 }
 const UNKNOWN = Symbol('unknown JVM value');
 const THIS = Symbol('container instance');
+const STATIC_VERSION = Symbol('version read from a static field');
 type CoreValue = unknown;
 function signature(descriptor: string): { arguments: number; returns: string } | undefined {
   const match = /^\(((?:\[*(?:[BCDFIJSZ]|L[^;]+;))*)\)(V|\[*(?:[BCDFIJSZ]|L[^;]+;))$/.exec(descriptor);
   if (!match) return undefined; const arguments_ = match[1].match(/\[*(?:[BCDFIJSZ]|L[^;]+;)/g) || [];
   if (arguments_.some(value => value === 'J' || value === 'D')) return undefined;
   return { arguments: arguments_.length, returns: match[2] };
+}
+
+export function legacyPluginMatches(data: Buffer, expected: string):boolean {
+  try { return coreClass(data).className.replaceAll('/', '.') === expected; }
+  catch { return false; }
 }
 
 export interface LegacyCorePluginDeclaration { className: string; containers: { className: string; conditional: boolean }[]; }
@@ -365,9 +375,74 @@ export function legacyMixinBridge(classes: Map<string, Buffer>): boolean {
     platform.includes('FMLCorePlugin') && platform.includes('loadCoreMod');
 }
 
+/** Some 1.12 core plugins implement ModContainer directly. Accept only
+ * literal identity getters, a matching processed version, empty dependency
+ * collections and a single constant game range. Never execute mod code. */
+function directLegacyContainer(parsed:CoreClass,file:string):ModMetadata|undefined {
+  const pkg='net/minecraftforge/fml/common/versioning/';
+  const method=(name:string,descriptor:string)=>{
+    const candidates=parsed.methods.filter(m=>m.name===name);
+    const item=candidates[0];
+    if(candidates.length===1&&item.descriptor===descriptor&&item.code)return item;
+  };
+  const body=(name:string,descriptor:string)=>{
+    const item=method(name,descriptor);
+    return item?.code&&!item.handlers?coreInstructions(item.code):undefined;
+  };
+  const literal=(instruction:Instruction)=>{
+    if(instruction.opcode!==18&&instruction.opcode!==19)return;
+    const value=parsed.literal(instruction.operand!);
+    if(typeof value==='string'&&value.length>0&&value.length<=256)return value;
+  };
+  const constant=(name:string)=>{
+    const code=body(name,'()Ljava/lang/String;');
+    if(code?.length===2&&code[1].opcode===176)return literal(code[0]);
+  };
+  const ctor=(instruction:Instruction,owner:string,descriptor:string)=>{
+    if(instruction.opcode!==183)return false;
+    const call=parsed.member(instruction.operand!);
+    return call.owner===owner&&call.name==='<init>'&&call.descriptor===descriptor;
+  };
+  const id=constant('getModId'),version=constant('getVersion'),name=constant('getName');
+  if(!id||!/^[a-z0-9_.-]{1,64}$/.test(id)||!name||!version)return;
+  for(const key of ['getRequirements','getDependencies','getDependants']){
+    const set=key==='getRequirements',items=body(key,set?'()Ljava/util/Set;':'()Ljava/util/List;');
+    if(items?.length!==4||items[0].opcode!==187||items[1].opcode!==89||items[3].opcode!==176)return;
+    const owner=parsed.classAt(items[0].operand!);
+    if(!(set?['java/util/HashSet']:['java/util/LinkedList','java/util/ArrayList']).includes(owner)||!ctor(items[2],owner,'()V'))return;
+  }
+  const v=body('getProcessedVersion','()L'+pkg+'ArtifactVersion;');
+  const artifact=pkg+'DefaultArtifactVersion';
+  if(v?.length!==5||v[0].opcode!==187||parsed.classAt(v[0].operand!)!==artifact||v[1].opcode!==89||
+     literal(v[2])!==version||!ctor(v[3],artifact,'(Ljava/lang/String;)V')||v[4].opcode!==176)return;
+  const getter=method('acceptableMinecraftVersionRange','()L'+pkg+'VersionRange;');
+  if(!getter?.code)return;
+  const ops=coreInstructions(getter.code);
+  if(!ops||ops.length<3||ops[1].opcode!==184||ops[2].opcode!==176)return;
+  const game=literal(ops[0]), call=parsed.member(ops[1].operand!);
+  if(!game||call.owner!==pkg+'VersionRange'||call.name!=='createFromVersionSpec'||
+     call.descriptor!=='(Ljava/lang/String;)L'+pkg+'VersionRange;')return;
+  // The only allowed catch block immediately rethrows the parser exception.
+  if(getter.handlers===1){
+    if(ops.slice(3).map(i=>i.opcode).join(',')!=='76,187,89,43,183,191'||
+       parsed.classAt(ops[4].operand!)!=='java/lang/RuntimeException'||
+       !ctor(ops[7],'java/lang/RuntimeException','(Ljava/lang/Throwable;)V'))return;
+  }else if(getter.handlers||ops.length!==3)return;
+  return {id,name,version,file,loader:'forge',environment:'unknown',depends:{minecraft:game},provides:[],breaks:{}};
+}
+
+export function matchesMixinBooterContainer(container:string, companion:string):boolean {
+  return (container==='96a2a74da6e6dcc9a90dbd012b44a2377802015d850effea0c73c6633e899365' &&
+      companion==='99ba9fd04b8897379e8dad516abdf4c0afe0af46782b72ea4e7d603276de2a62') ||
+    (container==='81ac8a677c8a541cfc40dd34e14b68fbdaaeda3a18aacf5537dbd8b08f7cf245' &&
+      companion==='13a1b31fe8efc8086053ffa8086cf877cf4af205b21d149826e317b18f5169a5');
+}
+
 export function parseLegacyCoreContainerClass(data: Buffer, file: string, expectedClassName?: string, spongeArtifact?: Buffer): ModMetadata | undefined {
   const parsed = coreClass(data), owner = 'net/minecraftforge/fml/common/ModMetadata', dummy = 'net/minecraftforge/fml/common/DummyModContainer';
   if (expectedClassName && parsed.className.replaceAll('/', '.') !== expectedClassName) return undefined;
+  if (parsed.superName === 'java/lang/Object' && parsed.interfaces.includes('net/minecraftforge/fml/common/ModContainer'))
+    return directLegacyContainer(parsed,file);
   if (parsed.superName !== dummy || parsed.methods.some(method => ['getMetadata', 'getModId', 'getName', 'getVersion', 'getDependencies', 'getDependants', 'bindMetadata'].includes(method.name))) return undefined;
   // Accept only a direct return of VersionParser.parseRange("constant").
   // An overridden getter with branches, exception handlers or other calls is unknown.
@@ -383,13 +458,15 @@ export function parseLegacyCoreContainerClass(data: Buffer, file: string, expect
         call.name !== 'parseRange' || call.descriptor !== `(Ljava/lang/String;)L${pkg}VersionRange;`) return undefined;
     depends.minecraft = range;
   }
-  // Only the inspected 9.4 container and companion implement the known optional
-  // SpongeForge version guard. Do not guess dynamic requirements in other builds.
-  // CleanroomMC/MixinBooter tag 9.4, MixinBooterPlugin.java lines 133–167.
+  // MixinBooter 9.1 and 9.4 implement the same optional SpongeForge guard.
+  // Keep each inspected container paired with its own version parser.
   const dynamic = parsed.methods.some(method => method.name === 'getRequirements');
-  if (dynamic && (!spongeArtifact || parsed.className !== 'zone/rong/mixinbooter/MixinBooterPlugin$Container' ||
-    createHash('sha256').update(data).digest('hex') !== '96a2a74da6e6dcc9a90dbd012b44a2377802015d850effea0c73c6633e899365' ||
-    createHash('sha256').update(spongeArtifact).digest('hex') !== '99ba9fd04b8897379e8dad516abdf4c0afe0af46782b72ea4e7d603276de2a62')) return undefined;
+  if (dynamic) {
+    if (!spongeArtifact || parsed.className !== 'zone/rong/mixinbooter/MixinBooterPlugin$Container') return undefined;
+    const containerHash = createHash('sha256').update(data).digest('hex');
+    const versionHash = createHash('sha256').update(spongeArtifact).digest('hex');
+    if (!matchesMixinBooterContainer(containerHash,versionHash)) return undefined;
+  }
   const method = parsed.methods.find(item => item.name === '<init>' && item.descriptor === '()V'); if (!method?.code || method.handlers) return undefined;
   const instructions = coreInstructions(method.code); if (!instructions?.length || instructions.some(item => item.target !== undefined)) return undefined;
   const stack: CoreValue[] = [], locals = new Map<number, CoreValue>([[0, THIS]]); let metadata: MetadataValue | undefined, returned = false;
@@ -410,8 +487,15 @@ export function parseLegacyCoreContainerClass(data: Buffer, file: string, expect
     else if (opcode === 83) { const value = pop(); pop(); pop(); if (isMetadata(value)) value.tainted = true; }
     else if (opcode === 178) {
       const member = parsed.member(operand!);
-      if (member.descriptor !== 'Lorg/apache/logging/log4j/Logger;') return undefined;
-      stack.push(UNKNOWN);
+      if (member.descriptor === 'Ljava/lang/String;' && member.name === 'VERSION') {
+        // Static version strings can be computed at runtime. Keep the
+        // identity verifiable without assuming a version from the filename.
+        stack.push(STATIC_VERSION);
+      } else if (member.descriptor === 'Lorg/apache/logging/log4j/Logger;') stack.push(UNKNOWN);
+      else return undefined;
+    } else if (opcode === 179) {
+      const member = parsed.member(operand!);
+      if (member.owner !== parsed.className || member.name !== 'instance' || member.descriptor !== 'L'+parsed.className+';' || pop() !== THIS) return undefined;
     } else if (opcode === 180) {
       const member = parsed.member(operand!);
       if (!isMetadata(pop()) || member.owner !== owner || member.name !== 'authorList' || member.descriptor !== 'Ljava/util/List;') return undefined;
@@ -420,8 +504,12 @@ export function parseLegacyCoreContainerClass(data: Buffer, file: string, expect
       const member = parsed.member(operand!), value = pop(), target = pop();
       if (isMetadata(value)) value.tainted = true;
       if (isMetadata(target)) {
+        if (member.owner === owner && member.name === 'useDependencyInformation' && member.descriptor === 'Z' && value === 0) continue;
         if (member.owner !== owner || ['requiredMods', 'dependencies', 'dependants', 'useDependencyInformation'].includes(member.name)) target.tainted = true;
-        if (member.owner === owner && ['modId', 'name', 'version'].includes(member.name)) target.fields.set(member.name, member.descriptor === 'Ljava/lang/String;' ? value : UNKNOWN);
+        if (member.owner === owner && ['modId', 'name', 'version'].includes(member.name)) {
+          const literal = member.name === 'version' && value === STATIC_VERSION ? 'unknown' : value;
+          target.fields.set(member.name, member.descriptor === 'Ljava/lang/String;' ? literal : UNKNOWN);
+        }
       }
     } else if ([182, 183, 184, 185].includes(opcode)) {
       const member = parsed.member(operand!), shape = signature(member.descriptor); if (!shape || stack.length < shape.arguments + (opcode === 184 ? 0 : 1)) return undefined;

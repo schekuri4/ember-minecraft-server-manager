@@ -69,12 +69,20 @@ const rules: Array<{
   {
     id: "client",
     pattern:
-      /Attempted to load class.*for invalid dist DEDICATED_SERVER|Cannot load class.*environment type SERVER|(?:NoClassDefFoundError|ClassNotFoundException).*net[./]minecraft[./](?:client[./]|class_(?:310|746|1044)\b)/i,
+      /Attempted to load class.*for invalid dist DEDICATED_SERVER|Cannot load class.*environment type SERVER|(?:NoClassDefFoundError|ClassNotFoundException).*net[./]minecraft[./](?:client[./]|class_(?:310|437|746|1044)\b)/i,
     title: "A client mod reached the server",
     explanation:
       "A mod is trying to use classes that exist only in the Minecraft client.",
     suggestion:
       "Inspect the named mod and remove its server installation. Keep it in the client pack if needed.",
+    confidence: "high",
+  },
+  {
+    id: "stuck-shutdown",
+    pattern: /Stuck Thread Watcher.*(?:Stuck Thread:|server is stuck while trying to close)/i,
+    title: "A mod thread is delaying shutdown",
+    explanation: "The server reported a thread that stayed active during shutdown.",
+    suggestion: "Wait for saving to finish. Check the last messages from Stuck Thread Watcher before considering Force Stop.",
     confidence: "high",
   },
   {
@@ -161,6 +169,20 @@ export function diagnose(logs: LogLine[] | string[]): Diagnostic[] {
   );
   return rules.flatMap(({ pattern, ...rule }) => {
     const evidence = lines.find((line) => pattern.test(line));
-    return evidence ? [{ ...rule, evidence: evidence.slice(0, 2000) }] : [];
+    if (!evidence) return [];
+    if (rule.id === "client") {
+      // Name a loader-reported failure only when it directly precedes a
+      // client class error. Optional mixin warnings alone are inconclusive.
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const failure = lines[i].match(/(?:Failed to create mod instance\. ModID: |Could not execute entrypoint stage '[^']+' due to errors, provided by '| \()([a-z0-9_-]{2,64})(?:, class |' at |\) has failed to load correctly)/i);
+        if (failure && lines.slice(i + 1, i + 26).some(line => pattern.test(line))) {
+          const mod = failure[1];
+          return [{...rule, title: "Client class error while loading " + mod,
+            suggestion: "Check " + mod + " in Mods and confirm the pack provides a dedicated server version.",
+            evidence: lines[i].slice(0, 2000)}];
+        }
+      }
+    }
+    return [{ ...rule, evidence: evidence.slice(0, 2000) }];
   });
 }

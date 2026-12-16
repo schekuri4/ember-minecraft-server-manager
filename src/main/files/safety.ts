@@ -49,6 +49,7 @@ export interface ExtractOptions {
   maxEntries?: number;
   /** Only for provider packs. Leave strict archive syntax in place for restores and executables. */
   modpack?: boolean;
+  onSkippedHeapDump?: () => void;
 }
 export async function extractZip(archive: string, destination: string, options: ExtractOptions = {}): Promise<void> {
   await fsp.mkdir(destination, { recursive: true });
@@ -91,7 +92,11 @@ async function readZip(archive: string, destination: string | undefined, options
         if (entry.generalPurposeBitFlag & 1) throw new Error('Encrypted ZIP entries are unsupported.');
         if (++count > maxEntries) throw new Error('Archive contains too many files.');
         declared += entry.uncompressedSize;
-        if (declared > maxBytes || entry.uncompressedSize > 2 * 1024 ** 3) throw new Error('Archive exceeds extraction size limits.');
+        // Spark diagnostics may contain the pack author's process memory.
+        // Validate their paths and count their declared size, but never
+        // open these streams or copy them into a newly installed server.
+        const heapDump=modpack && !directory && /(?:^|\/)config\/spark\/heap-[^/]+\.hprof$/.test(normalized);
+        if (declared > maxBytes || (!heapDump && entry.uncompressedSize > 2 * 1024 ** 3)) throw new Error('Archive exceeds extraction size limits.');
         if (!modpack) {
           // A file cannot also be an implicit directory, in either entry order.
           if (!directory && parents.has(normalized)) throw new Error('Archive contains conflicting file and directory paths.');
@@ -105,7 +110,14 @@ async function readZip(archive: string, destination: string | undefined, options
         }
         const previous = names.get(normalized);
         if (previous) {
-          if (modpack && directory && previous.name === entry.fileName) { zip.readEntry(); return; }
+          // Some packs export empty directory markers for multiple Windows
+          // spellings of the same folder. Both must be validated directories
+          // on the same side of the prefix filter. Never merge a file here.
+          if (modpack && directory && previous.name.endsWith('/') &&
+              previous.name.toLowerCase() === entry.fileName.toLowerCase() &&
+              previous.name.startsWith(prefix) === entry.fileName.startsWith(prefix)) {
+            zip.readEntry(); return;
+          }
           // Some Windows packs export the same asset under two capitalizations.
           // Only accept distinct case spellings of an already extracted file.
           if (!modpack || !previous.digest || directory || fileNames.has(entry.fileName)
@@ -114,6 +126,7 @@ async function readZip(archive: string, destination: string | undefined, options
           }
         } else names.set(normalized, { name: entry.fileName });
         if (modpack && !directory) fileNames.add(entry.fileName);
+        if (heapDump) { options.onSkippedHeapDump?.(); zip.readEntry(); return; }
         if (prefix && !entry.fileName.startsWith(prefix)) { zip.readEntry(); return; }
         const relative = prefix ? entry.fileName.slice(prefix.length) : entry.fileName;
         if (!relative) { zip.readEntry(); return; }

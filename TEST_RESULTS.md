@@ -1,5 +1,14 @@
 ﻿# Test evidence
 
+## 0.3.4 ranked modpacks on Windows x64, December 16, 2026
+
+- [The complete report](docs/MODPACK_TESTS_0.3.4.md) records 125 listings each from Modrinth and CurseForge, sorted by downloads without a game or loader filter. One release per eligible listing was selected. This sample excludes older releases of the same listing.
+- **115 of 186 completed live attempts passed**, including 26 that passed on fresh retries. Modrinth accounted for 53 passes from 85 completed runs and CurseForge for 62 from 101. A pass required startup, status verification, a console response, a saved world, a clean exit and port release. No player joined as part of these checks.
+- Of 71 failures, 28 hit third-party file restrictions, 17 stopped during installation, 21 at startup, one at the status check and four at shutdown. Another six runs were interrupted, 14 never started, 40 were marked client-only and four had restricted archives.
+- RLCraft, GT New Horizons, Life in the village, Valhelsia Enhanced Vanilla, both Cave Horror Project listings and Horrorland passed. The final client-file changes were checked offline against ten failed packs and 115 passing controls. The ten affected releases still need a live retry.
+- During early testing, first-run templates in DeceasedCraft, Create Live 5 and All the Mods 9 – To the Sky changed the address to all interfaces on port 25565. Those processes were stopped and no joins appeared in the logs. All three later passed on their assigned loopback ports.
+- TypeScript, production compilation, nine Electron workflows, 53 packaged application checks and 44 portable executable checks passed. The local Vitest run passed 1,027 tests with one Windows clipboard test reserved for GitHub-hosted runners. The executables are unsigned. A clean Windows installation and uninstallation of the NSIS setup package remain unverified.
+
 ## 0.3.3 modpack installations on Windows x64, December 16, 2026
 
 - **104 of 112 distinct modpack releases passed** during development. The initial 101-pack rerun passed 95. All six remaining releases passed a fresh retest after the status, voice chat or timing changes. Three additional CurseForge releases passed, including a fresh All the Mods 10 8.7 install. See [exact releases, retry outcomes and eight limitations](docs/MODPACK_TESTS_0.3.3.md).

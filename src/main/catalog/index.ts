@@ -205,6 +205,29 @@ export class Catalog implements CatalogService {
     }
     return result.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
   }
+  /** Cross-check pack hints against both the mod author and the exact published release. */
+  async clientOnlyFiles(candidates: {projectId:string; versionId:string; sha1:string}[]): Promise<Set<string>> {
+    const result=new Set<string>();
+    const valid=candidates.filter(c=>/^[a-zA-Z0-9]{1,64}$/.test(c.projectId)&&/^[a-zA-Z0-9]{1,64}$/.test(c.versionId)&&/^[a-f0-9]{40}$/.test(c.sha1));
+    if(valid.length>1000)return result;
+    const ids=[...new Set(valid.map(c=>c.projectId))];
+    const unsupported=new Set<string>();
+    for(let i=0;i<ids.length;i+=60){
+      const group=ids.slice(i,i+60);
+      const projects=await requestJson<{id:string;project_type:string;server_side:string;client_side:string}[]>(`${MR}/projects?ids=${encodeURIComponent(JSON.stringify(group))}`);
+      for(const p of projects)if(group.includes(p.id)&&p.project_type==='mod'&&p.server_side==='unsupported'&&p.client_side==='required')unsupported.add(p.id);
+    }
+    const check=valid.filter(c=>unsupported.has(c.projectId));
+    for(let i=0;i<check.length;i+=80){
+      const group=check.slice(i,i+80);
+      const versions=await requestJson<Record<string,MRVersion>>(`${MR}/version_files`,{},60_000,{body:{hashes:group.map(c=>c.sha1),algorithm:'sha1'}});
+      for(const c of group){
+        const v=versions[c.sha1];
+        if(v?.id===c.versionId&&v.project_id===c.projectId&&v.files.some(f=>f.hashes.sha1===c.sha1)) result.add(c.sha1);
+      }
+    }
+    return result;
+  }
   /** Fetch metadata only. Never request or reconstruct a restricted download URL. */
   async curseForgeFiles(ids: number[]): Promise<CatalogVersion[]> {
     if (!ids.length || ids.length > 100 || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new Error('Invalid CurseForge file IDs.');

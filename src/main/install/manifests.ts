@@ -6,9 +6,9 @@ const sha512 = z.string().regex(/^[a-fA-F0-9]{128}$/);
 const safeRelative = z.string().min(1).max(500).refine(value => !value.includes('\\') && !value.startsWith('/') && !value.split('/').some(part => part === '..' || part === '.' || /[:\x00-\x1f]/.test(part)), 'Unsafe modpack path');
 const versionToken = z.string().min(1).max(120).regex(/^[a-zA-Z0-9._+\-]+$/);
 export const mrpackSchema = z.object({
-  formatVersion: z.literal(1), game: z.literal('minecraft'), name: z.string().min(1).max(200), versionId: z.string().max(200), summary: z.string().optional(),
+  formatVersion: z.literal(1), game: z.literal('minecraft'), name: z.string().min(1).max(200), versionId: z.string().max(200), summary: z.string().nullish().transform(value => value ?? undefined),
   dependencies: z.record(z.string(), versionToken),
-  files: z.array(z.object({ path: safeRelative, hashes: z.object({ sha1, sha512 }), downloads: z.array(z.string().url()).min(1).max(10), fileSize: z.number().int().nonnegative().max(8 * 1024 ** 3), env: z.object({ client: z.enum(['required', 'optional', 'unsupported']), server: z.enum(['required', 'optional', 'unsupported']) }).optional() })).max(10_000),
+  files: z.array(z.object({ path: safeRelative.refine(value => !value.split('/').includes(''), 'Unsafe modpack path'), hashes: z.object({ sha1, sha512 }), downloads: z.array(z.string().url()).min(1).max(10), fileSize: z.number().int().nonnegative().max(8 * 1024 ** 3), env: z.object({ client: z.enum(['required', 'optional', 'unsupported']), server: z.enum(['required', 'optional', 'unsupported']) }).nullish().transform(value => value ?? undefined) })).max(10_000),
 });
 export type MrpackManifest = z.infer<typeof mrpackSchema>;
 export const curseforgeManifestSchema = z.object({
@@ -23,15 +23,24 @@ export function parseMrpack(value: unknown): MrpackManifest {
   const result = mrpackSchema.safeParse(value);
   if (!result.success) throw new Error(`Invalid MRPACK manifest: ${result.error.issues.slice(0, 3).map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
   if (!result.data.dependencies.minecraft) throw new Error('MRPACK does not declare a Minecraft version.');
-  const seen = new Set<string>();
+  const seen = new Map<string, MrpackManifest['files'][number]>();
   for (const file of result.data.files) {
     const normalized = file.path.toLowerCase();
-    if (seen.has(normalized)) throw new Error(`Duplicate modpack path: ${file.path}`);
+    const previous = seen.get(normalized);
+    if (previous) {
+      // A repeated identical index entry is a single download. Never choose
+      // between different paths, hashes, URLs or client/server requirements.
+      if (JSON.stringify(previous) === JSON.stringify(file)) continue;
+      throw new Error(`Duplicate modpack path: ${file.path}`);
+    }
     if (normalized.split('/').some(part => part.startsWith('.ember'))) throw new Error(`The modpack contains a reserved Ember-managed path: ${file.path}`);
     // Validate skipped client files too: their original references are retained for matching client exports.
+    seen.set(normalized, file);
+  }
+  result.data.files = [...seen.values()];
+  for (const file of result.data.files) {
     file.downloads = file.downloads.filter(allowedMrpackUrl);
     if (!file.downloads.length) throw new Error(`The download host for ${file.path} is not permitted by the MRPACK distribution policy.`);
-    seen.add(normalized);
   }
   return result.data;
 }

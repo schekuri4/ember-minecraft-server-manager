@@ -6,6 +6,7 @@ import yazl from 'yazl';
 import type {ModRecord, ModMetadata, ServerRecord} from '../src/shared/types';
 import type {CatalogService, DownloadService} from '../src/main/contracts';
 import {selectJavaForMods} from '../src/main/compatibility/java';
+import {checkCompatibility} from '../src/main/compatibility/check';
 import {ModTransactions, recoverTransactions} from '../src/main/compatibility/transactions';
 import {scanMods} from '../src/main/compatibility/metadata';
 import {BackupManager} from '../src/main/runtime/backups';
@@ -22,6 +23,14 @@ async function jar(file:string,id:string,java='*') {
   const done=pipeline(archive.outputStream,createWriteStream(file));archive.end();await done;
 }
 describe('mod-aware Java selection',()=>{
+  it('prefers a fully resolved nested library over a Java-compatible but incomplete graph',()=>{
+    const mods=[record(metadata('parent',{library:'>=2.0.0'},{nested:[
+      metadata('library',{java:'>=21'}),metadata('library',{java:'>=25'},{version:'2.0.0'})
+    ]}))];
+    expect(checkCompatibility(mods,base).some(i=>i.severity==='error')).toBe(true);
+    expect(selectJavaForMods(mods,base)).toBe(25);
+    expect(checkCompatibility(mods,{...base,javaVersion:25}).filter(i=>i.severity==='error')).toEqual([]);
+  });
   it.each(['0.16.9','0.16.10','0.16.13'])('prevents an optional Java 25 library from breaking Fabric Loader %s',loaderVersion=>{
     const mods=[record(metadata('c2me',{}, {nested:[metadata('native_math',{java:'>=25'})]}))];
     expect(selectJavaForMods(mods,{...base,loaderVersion})).toBe(21);
@@ -34,6 +43,13 @@ describe('mod-aware Java selection',()=>{
   it('selects Java25 for a real-style nested C2ME requirement on Minecraft1.21.1',()=>{
     const mods=[record(metadata('c2me',{}, {nested:[metadata('native_math',{java:'>=25'})]}))];
     expect(selectJavaForMods(mods,base)).toBe(25);
+  });
+  it('keeps an unrelated missing mod visible when an optional nested optimization requires newer Java',()=>{
+    const mods=[record(metadata('c2me',{java:'>=21'},{nested:[metadata('native_math',{java:'>=25'})]})),
+      record(metadata('gameplay',{java:'21'})),record(metadata('furniture',{required_lib:'>=4.0.2'}))];
+    expect(selectJavaForMods(mods,base)).toBe(21);
+    const errors=checkCompatibility(mods,base).filter(i=>i.severity==='error');
+    expect(errors.map(i=>i.dependencyId)).toEqual(['required_lib']);
   });
   it('retains a compatible selected runtime instead of downgrading it',()=>expect(selectJavaForMods([record(metadata('modern',{java:'>=21'}))],{...base,javaVersion:25})).toBe(25));
   it('uses only selected active nested libraries and skips client-only code',()=>{

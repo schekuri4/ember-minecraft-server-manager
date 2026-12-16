@@ -5,6 +5,14 @@ import type { ModMetadata, ModRecord } from '../src/shared/types';
 
 describe('Maven qualifier and numeric ordering', () => {
   it.each<[string, string, number]>([
+    // Checked against Forge's maven-artifact 3.8.5 ComparableVersion.
+    ['4.8.4', '1.20.1:4.4.5', 1],
+    ['4.4.9', '1.20.1:4.4.5', 1],
+    ['1.20.1:4.4.4', '1.20.1:4.4.5', -1],
+    ['1.20.1:4.4.5', '1.20.1:4.4.5', 0],
+    ['1.20.1:4.4.6', '1.20.1:4.4.5', 1],
+    ['1.19.2:4.9.0', '1.20.1:4.4.5', -1],
+    ['1.20.1', '1.20.1:4.4.5', -1],
     ['1801.0.3-build.109', '1801.0.3', 1],
     ['1.0-build.109', '1.0-sp', 1],
     ['1.0-alpha1', '1.0-beta1', -1],

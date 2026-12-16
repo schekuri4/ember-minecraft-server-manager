@@ -7,7 +7,7 @@ import TOML from '@iarna/toml';
 import type { ServerRecord } from '../../shared/types';
 import type { Emit } from '../contracts';
 import { safePath } from '../files/safety';
-import { readProperties, writeProperties } from '../properties';
+import { readProperties, writeProperties, prepareFirstLaunchTemplate } from '../properties';
 import { ProcessManager } from './process';
 import { trackJavaHelper } from './java';
 
@@ -61,8 +61,11 @@ export async function prepareValidationClone(server:ServerRecord,stageRoot:strin
     checkAbort(options.signal);
     // Prevent trusted-but-instance-specific JVM flags such as -Duser.dir from targeting the original world.
     const port=await availableEphemeralPort();
-    await writeProperties(directory,{'server-ip':'127.0.0.1','server-port':String(port),'level-name':'ember-validation-world','online-mode':'true','enable-rcon':'false','enable-query':'false','enable-status':'true','view-distance':'2','simulation-distance':'2','spawn-chunk-radius':'0','motd':'Ember isolated compatibility validation'});
-    if(server.kind!=='velocity')await fs.writeFile(await safePath(directory,'eula.txt'),'# Validation copy of a server whose user already accepted the Minecraft EULA.\neula=true\n');
+    await writeProperties(directory,{'server-ip':'127.0.0.1','server-port':String(port),'level-name':'ember-validation-world','online-mode':'true','enable-rcon':'false','enable-query':'false','management-server-enabled':'false','enable-status':'true','view-distance':'2','simulation-distance':'2','spawn-chunk-radius':'0','motd':'Ember isolated compatibility validation'});
+    if(server.kind!=='velocity'){
+      await prepareFirstLaunchTemplate(directory,await readProperties(directory),port);
+      await fs.writeFile(await safePath(directory,'eula.txt'),'# Validation copy of a server whose user already accepted the Minecraft EULA.\neula=true\n');
+    }
     if(server.kind==='velocity'){
       const config=await safePath(directory,'velocity.toml');let parsed:Record<string,any>={};try{parsed=TOML.parse(await fs.readFile(config,'utf8')) as any;}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
       parsed.bind=`127.0.0.1:${port}`;parsed.query={...(parsed.query||{}),enabled:false};await fs.writeFile(config,TOML.stringify(parsed as any),'utf8');

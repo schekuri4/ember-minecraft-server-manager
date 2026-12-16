@@ -18,7 +18,7 @@ export interface HostStats { totalMemory: number; freeMemory: number; cpu: numbe
 export interface CatalogProject {
   id: string; provider: Provider; slug: string; title: string; description: string; author: string;
   iconUrl?: string; coverUrl?: string; screenshots: string[]; downloads: number; follows?: number;
-  categories: string[]; gameVersions: string[]; loaders: string[]; updatedAt?: string;
+  categories: string[]; gameVersions: string[]; loaders: string[]; updatedAt?: string; createdAt?: string; categorySlugs?: string[];
   serverSide?: 'required' | 'optional' | 'unsupported' | 'unknown'; body?: string; websiteUrl: string;
   projectType: 'modpack' | 'mod' | 'plugin';
 }
@@ -29,8 +29,11 @@ export interface CatalogVersion {
   loaders: string[]; publishedAt: string; releaseType: 'release' | 'beta' | 'alpha';
   files: CatalogFile[]; dependencies: CatalogDependency[]; serverPackFileId?: string;
 }
-export interface SearchQuery { provider: Provider; query: string; type: 'modpack' | 'mod' | 'plugin'; minecraftVersion?: string; loader?: string; category?: string; sort?: 'relevance' | 'downloads' | 'updated' | 'newest'; offset?: number; limit?: number; }
-export interface SearchResult { projects: CatalogProject[]; total: number; offset: number; }
+export interface PackIndexScope { provider: Provider; query: string; minecraftVersion?: string; loader?: string; category?: string; }
+export interface PackModFilter { modId: string; mode: 'include' | 'exclude'; }
+export interface PackIndexCoverage { checked: number; complete: number; scanned: number; total?: number; canContinue: boolean; }
+export interface SearchQuery extends PackIndexScope { type: 'modpack' | 'mod' | 'plugin'; sort?: 'relevance' | 'downloads' | 'updated' | 'newest'; offset?: number; limit?: number; modFilter?: PackModFilter; }
+export interface SearchResult { projects: CatalogProject[]; total: number; offset: number; packIndex?: PackIndexCoverage; }
 export interface InstallRequest { name: string; kind: ServerKind; minecraftVersion: string; loaderVersion?: string; port?: number; minMemory?: number; maxMemory?: number; provider?: Provider; projectId?: string; versionId?: string; localArchive?: string; customJar?: string; playit?: boolean; }
 export interface InstallJob { id: string; serverId: string; name: string; phase: InstallPhase; progress: number; message: string; startedAt: string; updatedAt: string; error?: string; warnings: string[]; }
 export interface DownloadTask { id: string; name: string; url: string; bytes: number; total: number; speed: number; status: 'queued' | 'downloading' | 'paused' | 'complete' | 'failed' | 'cancelled'; error?: string; }
@@ -43,7 +46,7 @@ export interface BackupRecord { id: string; serverId: string; serverName?: strin
 export interface FileEntry { name: string; path: string; directory: boolean; size: number; modifiedAt: string; }
 export interface WorldRecord { name: string; active: boolean; size: number; }
 export interface JavaRuntime { major: number; path: string; version: string; managed: boolean; size?: number; }
-export interface AppSettings { theme: 'dark' | 'light' | 'system'; storagePath: string; downloadConcurrency: number; defaultMemory: number; backupRetention: number; backupIntervalHours: number; curseforgeConfigured: boolean; onboardingComplete: boolean; favorites: string[]; googleDriveBackupEnabled: boolean; googleDriveBackupIntervalMinutes: number; googleDriveMode:'desktop'|'api'; }
+export interface AppSettings { theme: 'dark' | 'light' | 'system'; storagePath: string; downloadConcurrency: number; backgroundPackIndex: boolean; defaultMemory: number; backupRetention: number; backupIntervalHours: number; curseforgeConfigured: boolean; onboardingComplete: boolean; favorites: string[]; googleDriveBackupEnabled: boolean; googleDriveBackupIntervalMinutes: number; googleDriveMode:'desktop'|'api'; }
 export interface DriveBackupState { serverId: string; status: 'idle' | 'waiting' | 'creating' | 'uploading' | 'complete' | 'sync-pending' | 'failed'; nextDueAt?: string; lastUploadedAt?: string; lastCopiedAt?:string; copyPath?:string; destination?:'desktop'|'api'; backupId?: string; fileId?: string; webViewLink?: string; bytes?: number; total?: number; error?: string; retryAt?: string; retentionWarning?: string; snapshot?:BackupRecord['snapshot']; }
 export interface DriveDesktopStatus {installed:boolean;running:boolean;candidates:{path:string;label:string}[];folder?:string;recognized?:boolean;warning?:string;}
 export interface DriveStatus { configured: boolean; connected: boolean; connecting: boolean; mode?:'desktop'|'api'; desktop?:DriveDesktopStatus; clientId?: string; email?: string; displayName?: string; folderUrl?: string; error?: string; backups: DriveBackupState[]; }
@@ -113,6 +116,7 @@ export interface Commands {
   'drive.desktop.connect': {input:{folder?:string};output:DriveStatus};
   'drive.desktop.openFolder': {input:{serverId?:string};output:void};
   'catalog.search': { input: SearchQuery; output: SearchResult };
+  'catalog.indexPacks': { input: PackIndexScope & { advance?: boolean }; output: PackIndexCoverage };
   'catalog.project': { input: { provider: Provider; id: string }; output: CatalogProject };
   'catalog.versions': { input: { provider: Provider; id: string; minecraftVersion?: string; loader?: string }; output: CatalogVersion[] };
   'software.versions': { input: { kind: ServerKind; minecraftVersion?: string }; output: SoftwareVersion[] };
@@ -146,6 +150,6 @@ export interface Commands {
   'download.action': { input: { id: string; action: 'pause' | 'resume' | 'cancel' }; output: void };
 }
 export type CommandName = keyof Commands;
-export type AppEvent = { type: 'server'; data: ServerRecord } | { type: 'job'; data: InstallJob } | { type: 'download'; data: DownloadTask } | { type: 'log'; data: LogLine } | { type: 'stats'; data: ServerStats } | { type: 'activity'; data: Activity } | {type:'playit';data:PlayitStatus};
+export type AppEvent = { type: 'server'; data: ServerRecord } | { type: 'job'; data: InstallJob } | { type: 'download'; data: DownloadTask } | { type: 'log'; data: LogLine } | { type: 'stats'; data: ServerStats } | { type: 'activity'; data: Activity } | {type:'playit';data:PlayitStatus} | { type: 'catalogIndex' };
 export interface EmberApi { invoke<K extends CommandName>(method: K, input: Commands[K]['input']): Promise<Commands[K]['output']>; onEvent(callback: (event: AppEvent) => void): () => void; }
 declare global { interface Window { ember: EmberApi; } }

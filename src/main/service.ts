@@ -148,7 +148,10 @@ export class AppService {
       concurrency: store.settings(root).downloadConcurrency,
     });
     this.java = new JavaManager({ root, downloads: this.downloads });
-    this.catalog = new Catalog({ getCurseforgeKey: () => desktop.getKey() });
+    this.catalog = new Catalog({
+      getCurseforgeKey: () => desktop.getKey(), indexRoot: root, wasmPath: store.wasmPath,
+      onIndexPublished: () => emit({ type: 'catalogIndex' }),
+    });
     this.runtime = new ProcessManager({
       emit,
       onStatus: (id, status, error) => {
@@ -291,6 +294,7 @@ export class AppService {
     if(this.settings().googleDriveMode==='desktop')await this.refreshDriveDesktop();
     this.playit.initialize();
     this.automation.startConfigured();
+    this.catalog.setIndexUpdates(this.settings().backgroundPackIndex);
   }
   saveServer(server: ServerRecord) {
     this.store.put("server", server.id, server);
@@ -1494,6 +1498,7 @@ export class AppService {
         this.validateMemory(256, settings.defaultMemory);
         this.store.put("settings", "app", settings);
         this.downloads.setConcurrency(settings.downloadConcurrency);
+        if (changes.backgroundPackIndex !== undefined) this.catalog.setIndexUpdates(settings.backgroundPackIndex);
         result = this.settings();
         break;
       }
@@ -1593,6 +1598,9 @@ export class AppService {
         break;
       case "catalog.search":
         result = await this.catalog.search(p);
+        break;
+      case "catalog.indexPacks":
+        result = await this.catalog.indexPacks(p);
         break;
       case "catalog.project":
         result = await this.catalog.project(p.provider, p.id);
@@ -2020,6 +2028,7 @@ export class AppService {
       this.playit.shutdown(),
       this.automation.shutdown(),
       this.downloads.shutdown(),
+      this.catalog.shutdown(),
       this.runtime.shutdown(),
       stopJavaHelpers(),
     ]);

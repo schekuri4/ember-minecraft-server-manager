@@ -19,7 +19,9 @@ Ember has working desktop, installation and management workflows with real runti
 | --- | --- |
 | Create: Astral v2.1.5b | The official server archive lacks required Vinery 1.1.4. Fabric parser, alternative-version, alias and environment false positives were corrected; the remaining missing dependency is not suppressed. |
 | Better MC archive tested | Requires 35 supplemental mods and hybrid-loader content. It is not a self-contained compatible server installation; automated readiness remains blocked. |
-| All the Mods 10 8.7 | Declared duplicate IDs/incompatibilities remain blocked. No unchecked substitutions or blanket conflict suppression are applied. |
+| All the Mods 10 8.7 | Ember 0.3.3 resolves the duplicate CC: Tweaked ID on a fresh install or an eligible retry. The server add-ons require a version newer than 1.113.1. Ember keeps 1.120.2 and preserves the older file as disabled. |
+| Other duplicate IDs | Ambiguous conflicts, previously played servers, existing worlds and manually managed installations still need review. The automatic check is limited to simple Forge and NeoForge catalog packs. |
+| Simple Voice Chat | New catalog packs with default settings use separate local UDP ports when their game ports differ. A Minecraft TCP tunnel alone does not share voice chat. Existing or custom voice configurations can still conflict. |
 | Restricted provider files | A missing authorized download URL remains a blocked download. Ember does not bypass provider restrictions or run provider shell/bootstrap scripts. |
 
 Fabric imported packs preserve client artifacts when the loader needs them as environment evidence; their client code is excluded from the server dependency selection. Standalone client-only additions remain rejected. Unknown metadata and unsupported constraints produce warnings. Bounded metadata resolution and runtime validation cannot guarantee every historical mod combination.

@@ -1,10 +1,13 @@
-/** Real provider-backed AppService mod matrix. No Minecraft EULA acceptance or world-server launch. */
+/** Real provider-backed mod transactions. --launch additionally exercises isolated servers with recorded test consent. */
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { readRuntimeConsent } from './live-server-runtimes';
+import { queryStatus, portAvailable } from '../src/main/runtime/status';
 import { AppService, type DesktopActions } from '../src/main/service';
 import { Store } from '../src/main/store';
 import { verifyFile } from '../src/main/runtime/downloads';
@@ -18,7 +21,7 @@ const matrix = [
 ];
 const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 const checksum = async (file: string) => createHash('sha256').update(await fs.readFile(file)).digest('hex');
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\$2[aby]\$\d{2}\$[./a-z0-9]{53}/gi,'[redacted]').replace(/https?:\/\/\S+/gi,'[link]');
 
 async function seedImmutableDownloads(root: string) {
   const source = path.resolve('.local/install-live');
@@ -38,7 +41,11 @@ async function seedImmutableDownloads(root: string) {
 }
 
 async function main() {
-  const root = path.resolve('.local/live-catalog-mods'); await fs.mkdir(root, { recursive: true });
+  const launch = process.argv.includes('--launch');
+  const consent = () => readRuntimeConsent(path.resolve('.local/consent/minecraft-eula.json'));
+  if (launch) { assert(!process.argv.includes('--discover')); await consent(); }
+  const base = path.resolve('.local/live-catalog-mods'); await fs.mkdir(base, { recursive: true });
+  const root = launch ? await fs.mkdtemp(path.join(base,'runtime-')) : base;
   const command = "$encrypted = (Get-Content -LiteralPath $env:EMBER_KEY_FILE -Raw).Trim(); $s = ConvertTo-SecureString $encrypted; $p = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { [Console]::Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p)) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p) }";
   const credential = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 15000, maxBuffer: 8192, env: { ...process.env, EMBER_KEY_FILE: path.resolve('.local/credentials/curseforge.dpapi') } });
   let key = credential.stdout.trim();
@@ -104,8 +111,10 @@ async function main() {
     return backup.id;
   };
   try {
-    const requested = process.argv.slice(2).filter(arg => arg !== '--discover');
-    for (const item of matrix.filter(item => !requested.length || requested.includes(item.kind))) {
+    const requested = process.argv.slice(2).filter(arg => !['--discover','--launch'].includes(arg));
+    const chosen = matrix.filter(item => !requested.length || requested.includes(item.kind));
+    assert(chosen.length, 'No matching platforms selected');
+    for (const item of chosen) {
       const startedAt = Date.now(); let server: ServerRecord | undefined;
       try {
         const cf = await pick('curseforge', 'Waystones', item); const mr = await pick('modrinth', item.modrinth, item);
@@ -160,6 +169,37 @@ async function main() {
       await app.shutdown(); closed = true; store = await Store.open(root); app = new AppService(root, store, emit, desktop); closed = false; await app.initialize();
       for (const value of expected) { assert.deepEqual(await snapshot(value.server), value.state); assert.equal(store.backups(value.server.id).length, value.backups); await verify(value.server); }
       await record({ test: 'restart-persistence-and-transaction-recovery', passed: true, servers: created.map(s => ({ id: s.id, kind: s.kind })), eulaAccepted: false, runtimeVerified: false, credentialsWrittenToDatabase: false });
+      if (launch) for (const {id,kind,port,directory} of created) {
+        try {
+          assert.equal(directory,path.join(root,'servers',id));
+          assert.deepEqual([...new Set(store.mods(id).filter(m=>m.enabled).map(m=>m.provider))].sort(),['curseforge','modrinth']);
+          await app.invoke('server.update',{id,jvmArgs:['-XX:ActiveProcessorCount=3'],properties:{'server-ip':'127.0.0.1','view-distance':'4','simulation-distance':'4','enable-query':'false','enable-rcon':'false'}});
+          await consent();
+          await app.invoke('server.action',{id,action:'accept-eula'});
+          await app.invoke('server.action',{id,action:'start'});
+          const deadline=Date.now()+480000;
+          while (Date.now()<deadline && store.server(id).status!=='running') {
+            const current=store.server(id);
+            if(['failed','crashed','stopped'].includes(current.status))throw Error(current.error || 'Server stopped during startup.');
+            await sleep(500);
+          }
+          assert(store.server(id).runtimeVerified && store.server(id).status==='running');
+          const status=await queryStatus(port,'127.0.0.1',10000);
+          assert(status.version && status.players);
+          await app.invoke('server.command',{id,command:'list'});
+          for(let i=0;i<100&&!app.runtime.logs(id).some(l=>/There are \d+.*players online/i.test(l.text));i++)await sleep(100);
+          assert(app.runtime.logs(id).some(l=>/There are \d+.*players online/i.test(l.text)));
+          await app.invoke('server.action',{id,action:'stop'});
+          assert(store.server(id).status==='stopped'&&await portAvailable(port));
+          assert(app.runtime.logs(id).some(l=>/Server process exited with code 0\./.test(l.text)));
+          assert((await fs.stat(path.join(directory,'world','level.dat'))).size>0);
+          assert((await snapshot(store.server(id))).worldCanary.includes(id));
+          await record({test:'mixed-provider-runtime',passed:true,kind,protocol:status.version.protocol,mods:store.mods(id).map(m=>m.id)});
+        } catch (error) {
+          if(app.runtime.isRunning(id))await app.invoke('server.action',{id,action:'stop'}).catch(()=>{});
+          await record({test:'mixed-provider-runtime',passed:false,kind,error:errorText(error)});
+        }
+      }
     }
   } finally { if (!closed) await app.shutdown(); key = ''; }
   await fs.writeFile(path.join(root, `history-${Date.now()}.json`), JSON.stringify(results, null, 2));

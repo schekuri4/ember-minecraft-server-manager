@@ -37,7 +37,7 @@ export interface PackIndexCoverage { checked: number; complete: number; scanned:
 export interface SearchQuery extends PackIndexScope { type: 'modpack' | 'mod' | 'plugin'; sort?: 'relevance' | 'downloads' | 'updated' | 'newest'; offset?: number; limit?: number; modFilter?: PackModFilter; }
 export interface SearchResult { projects: CatalogProject[]; total: number; offset: number; packIndex?: PackIndexCoverage; }
 export interface InstallRequest { name: string; kind: ServerKind; minecraftVersion: string; loaderVersion?: string; port?: number; minMemory?: number; maxMemory?: number; provider?: Provider; projectId?: string; versionId?: string; localArchive?: string; customJar?: string; playit?: boolean; }
-export interface InstallJob { id: string; serverId: string; name: string; phase: InstallPhase; progress: number; message: string; startedAt: string; updatedAt: string; error?: string; warnings: string[]; }
+export interface InstallJob { eulaConsentId?: string; id: string; serverId: string; name: string; phase: InstallPhase; progress: number; message: string; startedAt: string; updatedAt: string; error?: string; warnings: string[]; }
 export interface DownloadTask { id: string; name: string; url: string; bytes: number; total: number; speed: number; status: 'queued' | 'downloading' | 'paused' | 'complete' | 'failed' | 'cancelled'; error?: string; }
 export interface LogLine { serverId: string; time: string; level: 'info' | 'warn' | 'error'; text: string; }
 export interface Diagnostic { id: string; title: string; explanation: string; suggestion: string; evidence: string; confidence: 'high' | 'medium'; fix?: 'eula' | 'java' | 'port'; }
@@ -85,11 +85,12 @@ export interface PlayitStatus {
   error?: string;
   servers: PlayitServerStatus[];
 }
-export interface Bootstrap { servers: ServerRecord[]; settings: AppSettings; jobs: InstallJob[]; downloads: DownloadTask[]; backups: BackupRecord[]; activity: Activity[]; host: HostStats; appVersion: string; drive: DriveStatus; playit: PlayitStatus; }
+export interface Bootstrap { futureEulaAcceptedAt?: string; servers: ServerRecord[]; settings: AppSettings; jobs: InstallJob[]; downloads: DownloadTask[]; backups: BackupRecord[]; activity: Activity[]; host: HostStats; appVersion: string; drive: DriveStatus; playit: PlayitStatus; }
 export interface ServerDetail { server: ServerRecord; stats?: ServerStats; logs: LogLine[]; mods: ModRecord[]; diagnostics: Diagnostic[]; properties: Record<string,string>; backups: BackupRecord[]; issues: CompatibilityIssue[]; }
 export interface SoftwareVersion { id: string; stable: boolean; javaVersion?: number; }
 export interface Commands {
   'app.bootstrap': { input: undefined; output: Bootstrap };
+  'app.eulaPreference': { input: {action:'accept-for-new-servers'; acknowledged:true} | {action:'ask-each-time'}; output: void };
   'app.copy': { input:{text:string;kind:'address'|'logs'}; output:void };
   'app.settings': { input: Partial<Omit<AppSettings,'curseforgeConfigured'>> & { curseforgeApiKey?: string }; output: AppSettings };
   'app.pickFile': { input: { type: 'archive' | 'jar' | 'directory' | 'world' | 'file' }; output: string | null };

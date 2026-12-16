@@ -14,7 +14,7 @@ interface Running {
   process: ChildProcessWithoutNullStreams; server: ServerRecord; started: number; stopping: boolean;
   forced: boolean; exitResult?: { code: number | null; signal: NodeJS.Signals | null };
   gracefulStop?: Promise<void>; shutdownError?: string;
-  readyMarker: boolean; verified: boolean; verifying: boolean; output: WriteStream;
+  readyMarker: boolean; exiting?: boolean; verified: boolean; verifying: boolean; output: WriteStream;
   timer?: ReturnType<typeof setInterval>; startupTimer?: ReturnType<typeof setTimeout>;
   stats?: ServerStats; exit: Promise<void>; close: () => void;
   sequence: number; listeners: Set<(text: string, sequence: number) => void>; snapshotActive: boolean;
@@ -85,7 +85,12 @@ export class ProcessManager implements RuntimeService {
           pending += data;
           const lines = pending.split(/\r?\n|\r/); pending = lines.pop() ?? '';
           if (pending.length > 65536) { lines.push(pending.slice(0, 65536)); pending = ''; }
-          for (const line of lines) if (line) { this.log(server.id, line, undefined, true); if (startupIndicator(stripAnsi(line), server.kind)) { running.readyMarker = true; void this.verify(running); } }
+          for (const line of lines) if (line) {
+            this.log(server.id, line, undefined, true);
+            const clean = stripAnsi(line);
+            if (/(?:^|\]:? )Stopping (?:the )?server[.!]?\s*$/i.test(clean)) running.exiting = true;
+            if (startupIndicator(clean, server.kind)) { running.readyMarker = true; void this.verify(running); }
+          }
         });
         stream.on('end', () => { if (pending) this.log(server.id, pending, undefined, true); });
       }
@@ -118,11 +123,15 @@ export class ProcessManager implements RuntimeService {
     } finally { this.starting.delete(server.id); this.startingPorts.delete(server.port); }
   }
   private async verify(running: Running) {
-    if (running.verifying || running.verified || running.stopping || this.running.get(running.server.id) !== running) return;
+    if (running.verifying || running.verified || running.stopping || running.exiting || this.running.get(running.server.id) !== running) return;
     running.verifying = true;
     try {
+      // Some mods open their own sockets just after Done. Give their startup
+      // hooks a chance to fail before treating the first ping as a healthy launch.
+      await sleep(1000);
+      if (this.running.get(running.server.id) !== running || running.stopping || running.exiting) return;
       const status = await queryStatus(running.server.port);
-      if (this.running.get(running.server.id) !== running || running.stopping) return;
+      if (this.running.get(running.server.id) !== running || running.stopping || running.exiting) return;
       running.verified = true; this.options.onVerified(running.server.id); this.options.onStatus(running.server.id, 'running');
       this.log(running.server.id, 'Runtime verified: successful startup marker and Minecraft protocol status response.');
       this.applyPlayers(running, status);

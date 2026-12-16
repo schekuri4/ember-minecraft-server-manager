@@ -85,6 +85,12 @@ export class Installer implements InstallerService {
             // Keep the author's config and assets. Launch files are independently regenerated from official loader metadata.
             await copyTree(content, stage);
             officialMods = await hasJars(path.join(stage, 'mods'));
+            if (officialMods && selected.provider === 'curseforge') {
+              // Keep the author's exact release IDs for checksum-based duplicate checks on retry.
+              await fs.writeFile(path.join(stage, '.ember-curseforge.json'), JSON.stringify({
+                projectId: selected.projectId, versionId: selected.id, manifest,
+              }), { encoding: 'utf8', flag: 'wx' });
+            }
             if (!officialMods && manifest.files.length) warnings.push('The official server archive contains no bundled mods. Its configuration was retained and permitted files are being resolved from the exact manifest. Custom bootstrap scripts are not executed.');
             else warnings.push('Using the author’s official server pack. Included startup scripts are retained as files but never executed by Ember.');
           }

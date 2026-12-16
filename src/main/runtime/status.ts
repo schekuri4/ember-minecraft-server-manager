@@ -13,6 +13,20 @@ function readVarInt(buffer: Buffer, start: number): { value: number; end: number
   }
   throw new Error('Invalid Minecraft VarInt.');
 }
+// Some modpacks append a second length-delimited JSON string to the same
+// status packet. Only the first string may provide readiness or telemetry.
+function isPackInfo(bytes: Buffer): boolean {
+  if (bytes.length > 4101) return false;
+  const size = readVarInt(bytes, 0);
+  if (!size || size.value < 2 || size.value > 4096 || size.end + size.value !== bytes.length) return false;
+  try {
+    const pack = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(bytes.subarray(size.end)));
+    return !!pack && typeof pack.name === 'string' && typeof pack.version === 'string' &&
+      Object.keys(pack).every(key => ['name','version','projectId','releaseType'].includes(key)) &&
+      (pack.projectId === undefined || Number.isSafeInteger(pack.projectId)) &&
+      (pack.releaseType === undefined || typeof pack.releaseType === 'string');
+  } catch { return false; }
+}
 function parseStatus(bytes: Buffer): MinecraftStatus {
   const status = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as MinecraftStatus;
   if (!status || typeof status !== 'object' || Array.isArray(status)) throw new Error('Invalid Minecraft status payload.');
@@ -53,7 +67,10 @@ export async function queryStatus(port: number, host = '127.0.0.1', timeout = 25
         if (buffer.length - frame.end < frame.value) return;
         const id = readVarInt(buffer, frame.end); if (!id || id.value !== 0) throw new Error('Unexpected status packet.');
         const length = readVarInt(buffer, id.end);
-        if (!length || length.value < 0 || length.end + length.value !== frame.end + frame.value) throw new Error('Invalid status string length.');
+        const frameEnd = frame.end + frame.value;
+        if (!length || length.value < 2 || length.end + length.value > frameEnd) throw new Error('Invalid status string length.');
+        const end = length.end + length.value;
+        if (end !== frameEnd && !isPackInfo(buffer.subarray(end, frameEnd))) throw new Error('Invalid status string length.');
         finish(undefined, parseStatus(buffer.subarray(length.end, length.end + length.value)));
       } catch (error) { finish(error instanceof Error ? error : new Error('Invalid status response.')); }
     });

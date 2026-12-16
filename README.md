@@ -8,20 +8,32 @@ A Windows desktop app for creating and managing **Minecraft Java Edition servers
 
 ## Download and get started
 
-Download **0.3.2** for **Windows x64**. The [live test matrix](docs/MODPACK_TESTS.md) lists the exact Modrinth and CurseForge releases tested during development of 0.1.2.
+Download **0.3.3** for **Windows x64**. See [live modpack results](docs/MODPACK_TESTS_0.3.3.md) for the exact releases tested on Modrinth and CurseForge.
 
 | Download | Use |
 | --- | --- |
-| [Ember Setup 0.3.2](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.3.2/Ember-Setup-0.3.2-x64.exe) | Install Ember for your Windows user |
-| [Ember Portable 0.3.2](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.3.2/Ember-Portable-0.3.2-x64.exe) | Run directly and keep your settings between launches |
+| [Ember Setup 0.3.3](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.3.3/Ember-Setup-0.3.3-x64.exe) | Install Ember for your Windows user |
+| [Ember Portable 0.3.3](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.3.3/Ember-Portable-0.3.3-x64.exe) | Run directly and keep your settings between launches |
 
 This is an early, unsigned release. Windows may show an unknown-publisher warning. The production executable and portable launcher have smoke-test evidence; the NSIS install/uninstall workflow has not yet been verified in an isolated Windows environment. See [test results](TEST_RESULTS.md).
 
 1. Open Ember and choose **Create server** or **Discover Modpacks**.
 2. Select the software or pack, Minecraft version and release. Ember downloads the required files and manages Java without changing your system Java or PATH.
-3. Review any installation or compatibility messages. Read and explicitly accept the Minecraft EULA for that instance, then start the server. Velocity is a separate proxy and does not require Minecraft EULA acceptance.
+3. Review any installation notes. Read and accept the [Minecraft EULA](https://www.minecraft.net/en-us/eula), then start the server. A Velocity proxy never receives Minecraft EULA acceptance.
 
 Servers bind to `127.0.0.1` by default. LAN access requires deliberately changing the bind setting and configuring your firewall. Ember does not open router ports or change firewall rules.
+
+### Accept the EULA once
+
+Ember asks for each server by default. To make a single choice for future servers, open **Settings → Minecraft EULA**, read the agreement, check the box and choose **Accept for new servers**. Ember saves your choice on this PC. You still decide when to start each server.
+
+Choose **Ask each time** to turn it off. The preference applies to new Minecraft servers, modpack installs and duplicates created while it is enabled. It leaves existing servers, imports and restores alone.
+
+### Retry a failed modpack
+
+On a failed server, choose **Retry installation**. If the original files are intact, Ember rechecks them in place. For an unplayed Forge or NeoForge pack with duplicate mod IDs, Ember can keep the single version that satisfies the other mods' requirements. For a tie in an official CurseForge server ZIP, Ember can use an exact checksum match to the pack author's required file. Check **Downloads → installation notes** for the decision. The other JAR stays in the mods folder with a `.disabled` suffix.
+
+If the evidence is inconclusive, Ember leaves the conflict visible. It also keeps existing worlds and previously accepted or played servers out of this automatic repair.
 
 ## Features
 
@@ -65,7 +77,7 @@ On a mod's **About** tab, **Popular modpacks with this mod** shows up to three i
 
 The playit.gg agent connects as soon as you approve Ember and reconnects whenever Ember opens. Look for **Agent online** in Settings, even when all Minecraft servers are stopped. The agent stays connected while Ember is open. Each game still needs its own sharing switch and a successful start before it can accept players.
 
-If the browser says **Agent is offline** after approving 0.2.0, close the old app and open 0.3.2. Ember will reuse the saved approval. If approval is still pending, choose **Reopen browser**. If sharing fails, check email verification and available agent and tunnel slots on playit.gg, then choose **Retry connection**. Ember uses a dedicated agent. Leave existing standalone agents and their secrets separate.
+If the browser says **Agent is offline** after approving 0.2.0, close the old app and open 0.3.3. Ember will reuse the saved approval. If approval is still pending, choose **Reopen browser**. If sharing fails, check email verification and available agent and tunnel slots on playit.gg, then choose **Retry connection**. Ember uses a dedicated agent. Leave existing standalone agents and their secrets separate.
 
 ## Delete or recover a server
 

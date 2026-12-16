@@ -71,6 +71,18 @@ const fixtureSpawn = ((_binary: string, _args: string[], options: { cwd: string 
 }) as typeof spawn;
 
 describe('independent server subprocesses', () => {
+  it('does not mark a server healthy when a mod starts immediate shutdown after Done',async()=>{
+    const [port]=await freePorts(1);
+    const server=await fixture('early-shutdown',port);
+    await fs.writeFile(path.join(server.directory,'fixture.cjs'),"console.log('Done (1.2s)!'); console.log('[Server thread/INFO]: Stopping server'); setTimeout(()=>process.exit(1),1300);");
+    const query=vi.spyOn(statusProtocol,'queryStatus').mockResolvedValue({version:{name:'test',protocol:1}});
+    const verified=vi.fn();
+    runtime=new ProcessManager({emit:()=>{},spawnProcess:fixtureSpawn,onVerified:verified,onStatus:()=>{}});
+    await runtime.start(server);
+    await waitFor(()=>!runtime!.isRunning(server.id));
+    expect(query).not.toHaveBeenCalled();
+    expect(verified).not.toHaveBeenCalled();
+  });
   it('surfaces a code-zero startup crash and a useful diagnostic without verifying the runtime', async () => {
     const [port] = await freePorts(1);
     const server = await fixture('early-exit', port);

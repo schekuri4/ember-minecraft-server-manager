@@ -46,7 +46,7 @@ export function satisfiesVersion(
     ? semver.satisfies(v, parsed, { includePrerelease: true, loose: true })
     : undefined;
 }
-function satisfiesDependency(mod: ModMetadata, version: string, range: string | string[]): boolean | undefined {
+export function satisfiesDependency(mod: ModMetadata, version: string, range: string | string[]): boolean | undefined {
   if (mod.loader !== 'forge' && mod.loader !== 'neoforge') return satisfiesVersion(version, range);
   const outcomes = (Array.isArray(range) ? range : [range]).map(value => {
     const spec = value.trim(); return !spec || spec === '*' ? true : satisfiesMavenVersion(version, spec);

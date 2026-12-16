@@ -48,6 +48,8 @@ import {
   zipDirectory,
 } from "./files/safety";
 import { scanMods } from "./compatibility/metadata";
+import { reconcilePackMods } from "./compatibility/pack-duplicates";
+import { configureVoiceChat } from "./install/voice-chat";
 import { checkInstalledCompatibility, fabricLoaderLibraries } from "./compatibility/loader-libraries";
 import { selectJavaForMods } from './compatibility/java';
 import {
@@ -348,12 +350,29 @@ export class AppService {
         .map((x) => x.address),
     });
   }
+  private futureEula() {
+    return this.store.get<{id:string; acceptedAt:string}>('eula-preference','future');
+  }
+  private async applyFutureEula(server: ServerRecord, consentId?: string): Promise<boolean> {
+    if (server.kind === 'velocity' || !consentId || server.eulaAccepted) return false;
+    const file = await safePath(server.directory, 'eula.txt');
+    const consent = this.futureEula();
+    if (!consent || consent.id !== consentId) return false;
+    await fs.writeFile(file, `# Minecraft EULA explicitly accepted for new servers in Ember on ${consent.acceptedAt}\neula=true\n`);
+    // Revoking a preference during installation must also cancel pending consent.
+    if (this.futureEula()?.id !== consentId) {
+      await fs.writeFile(file, 'eula=false\n');
+      return false;
+    }
+    return true;
+  }
   bootstrap(): Bootstrap {
     // Restore confirmation follows the current name, even for pre-rename snapshots.
     const servers = this.store.servers();
     const names = new Map([...this.store.all<ServerRecord>('archived-server'), ...servers].map(s => [s.id, s.name]));
     return {
       servers,
+      futureEulaAcceptedAt: this.futureEula()?.acceptedAt,
       settings: this.settings(),
       jobs: this.store.jobs(),
       downloads: this.downloads.list(),
@@ -455,6 +474,7 @@ export class AppService {
         "Three installations are already running. Wait for one to finish.",
       );
     const server = this.newRecord(request);
+    const eulaConsentId = this.futureEula()?.id;
     try {
       await fs.mkdir(path.dirname(server.directory), { recursive: true });
       await safePath(path.dirname(server.directory), server.id);
@@ -471,6 +491,7 @@ export class AppService {
     this.playit.created(server,request);
     const now = new Date().toISOString();
     const job: InstallJob = {
+      eulaConsentId,
       id: randomUUID(),
       serverId: server.id,
       name: server.name,
@@ -543,6 +564,8 @@ export class AppService {
       }
       if (clientFiles.size)
         mods = await scanMods(installed.directory, previous, installed.kind, installed.minecraftVersion);
+      mods = await reconcilePackMods(installed, mods, job.warnings, this.catalog);
+      await configureVoiceChat(installed, mods, job.warnings);
       this.store.put("mods", server.id, mods);
       await fs.writeFile(
         path.join(installed.directory, ".ember-mods.json"),
@@ -558,24 +581,26 @@ export class AppService {
         throw new Error(
           `Compatibility check failed:\n${errors.map((x) => x.message).join("\n")}`,
         );
+      const accepted = await this.applyFutureEula(installed, job.eulaConsentId);
+      const ready = installed.kind === 'velocity' || accepted;
       this.saveServer({
         ...installed,
-        status: installed.kind==='velocity'?'stopped':"awaiting-eula",
-        eulaAccepted: false,
+        status: ready ? 'stopped' : 'awaiting-eula',
+        eulaAccepted: accepted,
         runtimeVerified: false,
         error: undefined,
       });
       this.saveJob({
         ...job,
-        phase: installed.kind==='velocity'?'validating':"awaiting-eula",
+        phase: ready ? 'validating' : 'awaiting-eula',
         progress: 95,
         message:
-          installed.kind==='velocity'?'Proxy files installed. Start the proxy to verify its runtime.':"Files installed. Review the EULA, then start to verify the runtime.",
+          installed.kind==='velocity'?'Proxy files installed. Start the proxy to verify its runtime.':accepted?'Files installed. Saved EULA acceptance applied. Start to verify the runtime.':"Files installed. Review the EULA, then start to verify the runtime.",
         updatedAt: new Date().toISOString(),
       });
       this.activity(
         "Server installed",
-        installed.kind==='velocity'?`${installed.name} is ready for its first proxy startup.`:`${installed.name} is ready for EULA review and its first startup.`,
+        ready ? `${installed.name} is ready for its first startup.` : `${installed.name} is ready for EULA review and its first startup.`,
         server.id,
       );
     } catch (error) {
@@ -649,12 +674,15 @@ export class AppService {
     for(const argument of argumentFiles){const info=await fs.stat(await safePath(server.directory,argument.slice(1)));if(!info.isFile())throw new Error('An installed Java argument file is unavailable.');}
     const job=this.store.jobs().find(item=>item.serverId===server.id);
     try {
-      const mods=await scanMods(server.directory,this.store.mods(server.id),server.kind,server.minecraftVersion);
+      const scanned=await scanMods(server.directory,this.store.mods(server.id),server.kind,server.minecraftVersion);
+      const mods=await reconcilePackMods(server,scanned,job?.warnings ?? [],this.catalog);
+      if (mods !== scanned) await fs.writeFile(await safePath(server.directory,'.ember-mods.json'),JSON.stringify(mods,null,2),'utf8');
       const prepared=await this.prepareJava(server,mods);
       const issues=await checkInstalledCompatibility(mods,prepared),errors=issues.filter(issue=>issue.severity==='error');
       if(errors.length)throw new Error(`Compatibility check failed:\n${errors.map(issue=>issue.message).join('\n')}`);
       if(this.closing)throw new Error('Application is shutting down; installation checks were not committed.');
-      const recovered:ServerRecord={...prepared,status:prepared.kind==='velocity'||prepared.eulaAccepted?'stopped':'awaiting-eula',runtimeVerified:false,error:undefined};
+      const accepted = prepared.eulaAccepted || await this.applyFutureEula(prepared, job?.eulaConsentId);
+      const recovered:ServerRecord={...prepared,eulaAccepted:accepted,status:prepared.kind==='velocity'||accepted?'stopped':'awaiting-eula',runtimeVerified:false,error:undefined};
       this.store.put('mods',server.id,mods);
       this.saveServer(recovered);
       if(job)this.saveJob({...job,phase:recovered.status==='awaiting-eula'?'awaiting-eula':'validating',progress:95,error:undefined,message:recovered.status==='awaiting-eula'?'Files checked. Review the EULA, then start to verify the runtime.':'Files checked. Start the server to verify its runtime.',warnings:[...new Set([...job.warnings,...issues.filter(issue=>issue.severity==='warning').map(issue=>issue.message)])],updatedAt:new Date().toISOString()});
@@ -903,6 +931,7 @@ export class AppService {
     });
   }
   private async duplicate(original: ServerRecord) {
+    const eulaConsentId = this.futureEula()?.id;
     const id = randomUUID();
     const directory = path.join(this.settings().storagePath, "servers", id);
     await fs.mkdir(path.dirname(directory), { recursive: true });
@@ -942,6 +971,10 @@ export class AppService {
       await writeProperties(directory, {"server-port":String(port),"server-ip":"127.0.0.1"});
       if(server.kind==='velocity')await writeProxyProperties(server,{'server-port':String(port),'server-ip':'127.0.0.1','enable-query':'false'});
       if(server.kind!=='velocity')await fs.writeFile(path.join(directory, "eula.txt"), "eula=false\n");
+      if (await this.applyFutureEula(server, eulaConsentId)) {
+        server.eulaAccepted = true;
+        server.status = 'stopped';
+      }
       this.store.put("mods", id, this.store.mods(original.id));
       this.saveServer(server);
     } catch(error) {
@@ -1481,6 +1514,14 @@ export class AppService {
         await this.playit.releaseSlot(p.slotId); result = this.playit.status(); break;
       case "playit.release":
         await this.playit.release(p.id); result = this.playit.status(); break;
+      case "app.eulaPreference": {
+        if (p.action === 'accept-for-new-servers' && p.acknowledged === true) {
+          if (!this.futureEula()) this.store.put('eula-preference','future',{id:randomUUID(),acceptedAt:new Date().toISOString()});
+        } else if (p.action === 'ask-each-time') {
+          this.store.remove('eula-preference','future');
+        } else throw new Error('Explicit EULA acceptance is required.');
+        break;
+      }
       case "app.settings": {
         const { curseforgeApiKey, ...changes } = p;
         if(changes.googleDriveMode&&changes.googleDriveMode!==this.settings().googleDriveMode){this.driveSelection++;this.cancelDriveWork();await this.drive.disconnect();this.resetDriveStates();}

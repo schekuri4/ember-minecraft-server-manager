@@ -18,6 +18,40 @@ async function jar(entries:Record<string,string|Buffer>){const file=path.join(ro
 const record=(metadata:ModMetadata):ModRecord=>({id:metadata.id,name:metadata.name,version:metadata.version,file:metadata.file,enabled:true,metadata});
 const server={kind:'forge' as const,minecraftVersion:'1.12.2',loaderVersion:'14.23.5.2860',javaVersion:8};
 describe('legacy Forge archive inspection',()=>{
+  it.each(['','META-INF/libraries/'])('reads an explicitly contained Maven coremod at %s with a constant Minecraft constraint',async prefix=>{
+    const content=await fs.readFile(await jar({'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nMaven-Artifact: org.example:core:0.12.0\nFMLCorePlugin: example.CorePlugin\n\n',
+      'example/CorePlugin.class':corePluginClass(),'example/CoreContainer.class':coreContainerClass({minecraftRange:'[1.12,1.13)'})}));
+    const parent={'example/Mod.class':legacyForgeClass({modid:'example',dependencies:'required-after:realcore@[0.12,)'})};
+    const file=await jar({...parent,'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nContainedDeps: core.jar\n\n',[prefix+'core.jar']:content});
+    const [mod]=await inspectJar(file,'forge','1.12.2');
+    expect(mod.nested).toMatchObject([{id:'realcore',version:'0.12.0',depends:{minecraft:'[1.12,1.13)'}}]);
+    expect(checkCompatibility([record(mod)],server).filter(i=>i.severity==='error')).toEqual([]);
+    const [other]=await inspectJar(await jar({...parent,[prefix+'core.jar']:content}),'forge','1.12.2');
+    expect(checkCompatibility([record(other)],server).some(i=>i.severity==='error'&&i.dependencyId==='realcore')).toBe(true);
+  });
+  it('does not trust an arbitrary class called by the Minecraft range getter',async()=>{
+    const file=await jar({'META-INF/MANIFEST.MF':'Manifest-Version: 1.0\nFMLCorePlugin: example.CorePlugin\n\n',
+      'example/CorePlugin.class':corePluginClass(),'example/CoreContainer.class':coreContainerClass({minecraftRange:'[1.12,1.13)',unexpectedCall:true})});
+    expect((await inspectJar(file,'forge','1.12.2')).some(m=>m.id==='realcore')).toBe(false);
+  });
+  it.each(['owner','wrong'])('uses only a package-level API declaration from its owner (%s)',async owner=>{
+    const api=legacyForgeClass({owner,provides:'exampleapi',apiVersion:'1.1.0'},{className:'example/api/package-info',descriptor:'Lnet/minecraftforge/fml/common/API;'});
+    const [mod]=await inspectJar(await jar({'example/Mod.class':legacyForgeClass({modid:'owner',dependencies:'required-after:exampleapi@[1.0,1.2)'}),
+      'example/api/package-info.class':api}),'forge','1.12.2');
+    expect(checkCompatibility([record(mod)],server).some(i=>i.severity==='error'&&i.dependencyId==='exampleapi')).toBe(owner!=='owner');
+    if(owner==='owner')expect(mod.nested).toMatchObject([{id:'exampleapi',version:'1.1.0'}]);
+  });
+  it('reads a legacy mcversion in paired curly quotes without loosening dependency parsing or editing the JAR',async()=>{
+    const source='[{"modid":"fixture","name":"Keep \u201c1.2\u201d","version":"0.8.7","mcversion": \u201c1.12-1.12.1\u201d,"authorList":[Example]}]';
+    const file=await jar({'mcmod.info':source,'example/Fixture.class':legacyForgeClass({modid:'fixture',dependencies:'required-after:library@[2,)'})});
+    const before=await fs.readFile(file);
+    expect(await inspectJar(file,'forge','1.12.2')).toMatchObject([{id:'fixture',name:'Keep \u201c1.2\u201d',depends:{library:'[2,)'}}]);
+    expect(await fs.readFile(file)).toEqual(before);
+  });
+  it.each(['"mcversion":\u201c1.12','"mcversion":\u201cbad\u201d','"dependencies":[\u201c1.12\u201d]','"modid":\u201c123\u201d'])('keeps rejecting malformed legacy field %s',async field=>{
+    const file=await jar({'mcmod.info':'[{"name":"test",'+field+'}]','example/Fixture.class':legacyForgeClass({modid:'fixture'})});
+    await expect(inspectJar(file,'forge','1.12.2')).rejects.toThrow(/Invalid JSON/);
+  });
   it('reads bare IDs in an Extra Alchemy dependency list while keeping the real annotation range',async()=>{
     const source='[{"modid":"extraalchemy","name":"Extra Alchemy","description":"Text with \\"dependencies\\": [fake]","dependencies":[minerva]}]';
     const file=await jar({'example/Mod.class':legacyForgeClass({modid:'extraalchemy',dependencies:'required-after:minerva@[1.0.13,)'}),'mcmod.info':source});

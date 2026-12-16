@@ -7,6 +7,7 @@ import type {
 } from "../shared/types";
 const allowed: CommandName[] = [
   "app.bootstrap",
+  "app.eulaPreference",
   "app.settings",
   "app.pickFile",
   "app.openExternal",

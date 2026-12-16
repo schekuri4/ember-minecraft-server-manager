@@ -1,5 +1,14 @@
 ﻿# Test evidence
 
+## 0.3.3 modpack installations on Windows x64, December 16, 2026
+
+- **104 of 112 distinct modpack releases passed** during development. The initial 101-pack rerun passed 95. All six remaining releases passed a fresh retest after the status, voice chat or timing changes. Three additional CurseForge releases passed, including a fresh All the Mods 10 8.7 install. See [exact releases, retry outcomes and eight limitations](docs/MODPACK_TESTS_0.3.3.md).
+- The 104 passes cover **73 Modrinth and 31 CurseForge releases** across 18 Minecraft versions. Each passed startup, independent protocol and player checks, a console command, world persistence, clean exit and port release. Extra Origins SMP passed a manual second launch after Aether requested a restart. It is excluded from the 104.
+- All the Mods 10 8.7 used NeoForge 21.1.268, Minecraft 1.21.1 and Java 21. The fresh install retained CC: Tweaked 1.120.2 and kept 1.113.1 disabled. The run took 432 seconds including installation, startup with 470 enabled metadata entries, checks and shutdown. Two isolated copies also started successfully, including one repaired via Retry.
+- **22 mixed-provider checks passed** across Fabric 1.21.1, Forge 1.20.1 and NeoForge 1.21.1. They covered CurseForge Waystones and Balm, Modrinth Lithium or FerriteCore, dependency checks, backup contents, rollback, persistence and successful starts with both providers' mods active.
+- TypeScript and production build passed. **893 Vitest tests passed** locally. The Windows system clipboard case is reserved for disposable GitHub-hosted runners. All **nine Electron workflows passed**, including EULA opt-in and revocation. The packaged app passed 53 checks and the portable EXE passed 44. The playit.gg test verified claim setup and cancellation without approving an agent.
+- The release is unsigned. The packaged app and portable launcher were exercised. A full NSIS installation and uninstallation on a clean Windows system remains unverified.
+
 ## 0.3.2 modpack membership on Windows x64, December 16, 2026
 
 - The production build and **847 local Vitest tests** passed. All **9 Playwright Electron workflows** passed without retries. The [post-merge Windows run](https://github.com/schekuri4/ember-minecraft-server-manager/actions/runs/49852997042) passed all **848 tests**, including the real clipboard check.

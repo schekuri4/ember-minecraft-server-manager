@@ -1513,5 +1513,50 @@
     "protocol": 774,
     "installedMs": 21624,
     "startupMs": 40903
+  },
+  {
+    "provider": "curseforge",
+    "projectId": "925200",
+    "versionId": "10130060",
+    "title": "All the Mods 10 - ATM10",
+    "release": "All the Mods 10-8.7",
+    "minecraftVersion": "1.21.1",
+    "loader": "neoforge",
+    "loaderVersion": "21.1.268",
+    "java": 21,
+    "mods": 470,
+    "protocol": 767,
+    "installedMs": 162574,
+    "startupMs": 262145
+  },
+  {
+    "provider": "curseforge",
+    "projectId": "364526",
+    "versionId": "3902092",
+    "title": "Craft For Life Edition (enhanced RLCraft experience)",
+    "release": "MC: CraftForLifeEdit-2.9.83",
+    "minecraftVersion": "1.12.2",
+    "loader": "forge",
+    "loaderVersion": "14.23.5.2854",
+    "java": 8,
+    "mods": 142,
+    "protocol": 340,
+    "installedMs": 36018,
+    "startupMs": 114402
+  },
+  {
+    "provider": "curseforge",
+    "projectId": "1237007",
+    "versionId": "6728718",
+    "title": "Just Create SMP",
+    "release": "Just Create SMP 0.5.zip",
+    "minecraftVersion": "1.21.1",
+    "loader": "neoforge",
+    "loaderVersion": "21.1.172",
+    "java": 21,
+    "mods": 53,
+    "protocol": 767,
+    "installedMs": 43079,
+    "startupMs": 45457
   }
 ]

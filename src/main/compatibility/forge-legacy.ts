@@ -19,6 +19,8 @@ export interface LegacyForgeOptions {
 }
 
 const MOD_DESCRIPTOR = 'Lnet/minecraftforge/fml/common/Mod;';
+const API_DESCRIPTOR = 'Lnet/minecraftforge/fml/common/API;';
+export interface LegacyForgeApi { className: string; owner: string; id: string; version: string; }
 const MAX_CLASS_BYTES = 4 * 1024 * 1024;
 const MAX_VALUES = 32768;
 const invalid = (message: string): never => { throw new Error(`Invalid legacy Forge class: ${message}`); };
@@ -66,7 +68,7 @@ type Constant = { tag: number; value?: string | number; index?: number };
 type AnnotationValue = string | number | boolean | null | AnnotationValue[] | { type: string; values: Map<string, AnnotationValue> };
 
 /** Read class annotations without loading, linking, or executing Java bytecode. */
-export function parseLegacyForgeClass(data: Buffer): LegacyForgeAnnotation[] {
+export function parseLegacyForgeClass(data: Buffer, apis?: LegacyForgeApi[]): LegacyForgeAnnotation[] {
   if (data.length > MAX_CLASS_BYTES) invalid('class exceeds the 4 MB inspection limit');
   const reader = new Reader(data);
   if (reader.u4() !== 0xcafebabe) invalid('bad class magic');
@@ -129,6 +131,11 @@ export function parseLegacyForgeClass(data: Buffer): LegacyForgeAnnotation[] {
     const source = new Reader(body); const annotations = source.u2(); if (annotations > 1024) invalid('too many annotations');
     for (let index = 0; index < annotations; index++) {
       const annotation = readAnnotation(source, 0);
+      if (apis && annotation.type === API_DESCRIPTOR && className.endsWith('.package-info')) {
+        const id = annotation.values.get('provides'), owner = annotation.values.get('owner'), version = annotation.values.get('apiVersion');
+        if (typeof id === 'string' && /^[a-z][a-z0-9_.-]{0,63}$/.test(id) && typeof owner === 'string' && owner &&
+            typeof version === 'string' && /^[\w.+-]{1,128}$/.test(version)) apis.push({ className, owner, id, version });
+      }
       if (annotation.type !== MOD_DESCRIPTOR || !annotation.values.has('modid')) continue;
       const modid = annotation.values.get('modid');
       if (typeof modid !== 'string' || !modid) invalid('invalid legacy modid');
@@ -361,7 +368,21 @@ export function legacyMixinBridge(classes: Map<string, Buffer>): boolean {
 export function parseLegacyCoreContainerClass(data: Buffer, file: string, expectedClassName?: string, spongeArtifact?: Buffer): ModMetadata | undefined {
   const parsed = coreClass(data), owner = 'net/minecraftforge/fml/common/ModMetadata', dummy = 'net/minecraftforge/fml/common/DummyModContainer';
   if (expectedClassName && parsed.className.replaceAll('/', '.') !== expectedClassName) return undefined;
-  if (parsed.superName !== dummy || parsed.methods.some(method => ['getMetadata', 'getModId', 'getName', 'getVersion', 'getDependencies', 'getDependants', 'acceptableMinecraftVersionRange', 'bindMetadata'].includes(method.name))) return undefined;
+  if (parsed.superName !== dummy || parsed.methods.some(method => ['getMetadata', 'getModId', 'getName', 'getVersion', 'getDependencies', 'getDependants', 'bindMetadata'].includes(method.name))) return undefined;
+  // Accept only a direct return of VersionParser.parseRange("constant").
+  // An overridden getter with branches, exception handlers or other calls is unknown.
+  const depends: Record<string,string> = {};
+  const ranges = parsed.methods.filter(method => method.name === 'acceptableMinecraftVersionRange');
+  if (ranges.length) {
+    const getter = ranges[0], pkg = 'net/minecraftforge/fml/common/versioning/';
+    if (ranges.length !== 1 || !getter.code || getter.handlers || getter.descriptor !== `()L${pkg}VersionRange;`) return undefined;
+    const body = coreInstructions(getter.code);
+    if (!body || body.length !== 3 || ![18,19].includes(body[0].opcode) || body[1].opcode !== 184 || body[2].opcode !== 176) return undefined;
+    const range = parsed.literal(body[0].operand!), call = parsed.member(body[1].operand!);
+    if (typeof range !== 'string' || !range || range.length > 256 || call.owner !== pkg+'VersionParser' ||
+        call.name !== 'parseRange' || call.descriptor !== `(Ljava/lang/String;)L${pkg}VersionRange;`) return undefined;
+    depends.minecraft = range;
+  }
   // Only the inspected 9.4 container and companion implement the known optional
   // SpongeForge version guard. Do not guess dynamic requirements in other builds.
   // CleanroomMC/MixinBooter tag 9.4, MixinBooterPlugin.java lines 133–167.
@@ -417,5 +438,5 @@ export function parseLegacyCoreContainerClass(data: Buffer, file: string, expect
   if (!returned || !metadata || metadata.tainted) return undefined;
   const id = metadata.fields.get('modId'), name = metadata.fields.get('name'), version = metadata.fields.get('version');
   if (typeof id !== 'string' || !id || id.length > 64 || (name !== undefined && typeof name !== 'string') || (version !== undefined && typeof version !== 'string')) return undefined;
-  return { id, name: typeof name === 'string' && name ? name : id, version: typeof version === 'string' && version ? version : 'unknown', loader: 'forge', environment: 'unknown', depends: {}, ...(dynamic ? {optionalDependencies:{spongeforge:'[7.4.8,)'}} : {}), breaks: {}, provides: [], file };
+  return { id, name: typeof name === 'string' && name ? name : id, version: typeof version === 'string' && version ? version : 'unknown', loader: 'forge', environment: 'unknown', depends, ...(dynamic ? {optionalDependencies:{spongeforge:'[7.4.8,)'}} : {}), breaks: {}, provides: [], file };
 }

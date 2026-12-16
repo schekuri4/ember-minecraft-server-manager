@@ -23,10 +23,14 @@ type Choice = {provider:Provider; projectId:string; versionId:string; title:stri
 type Row = Choice & {id?:string; stage:string; error?:string; passed:boolean; startedAt:string; finishedAt?:string; port:number; mods?:number; loaderVersion?:string; java?:number; protocol?:number; advertised?:string; elapsedMs?:number; startupMs?:number; installedMs?:number; marker?:boolean; list?:boolean; cleanStop?:boolean; savedWorld?:boolean; released?:boolean; verified?:boolean;};
 const base=path.resolve('.local/hundred');
 const replay=process.argv.includes('--verified');
-const batch=replay?'verified':process.env.EMBER_TEST_PACK_BATCH??'';
+const fresh=process.argv.includes('--fresh');
+if(fresh)assert(replay,'--fresh requires the checked-in --verified release list');
+const batch=replay?(fresh?'verified-'+randomUUID().slice(0,8):'verified'):process.env.EMBER_TEST_PACK_BATCH??'';
 if(batch)assert(/^[a-z][a-z0-9-]{0,30}$/.test(batch));
 const prefix=batch?batch+'-':'';
 const portBase=Number(process.env.EMBER_TEST_PACK_PORT??28600);
+const soakSeconds=Number(process.env.EMBER_TEST_PACK_SOAK_SECONDS??10);
+assert(Number.isInteger(soakSeconds)&&soakSeconds>=0&&soakSeconds<=600);
 assert(Number.isInteger(portBase)&&portBase>=1024&&portBase<=64000);
 const providerId=(p:Choice)=>p.provider+'-'+p.projectId;
 const normalize=(s:string)=>s.toLowerCase().replace(/[^a-z0-9\p{L}]/gu,'');
@@ -59,6 +63,7 @@ async function main(){
   const app=new AppService(cacheRoot,store,()=>{},{pickFile:async()=>null,openFolder:async()=>{},openExternal:async()=>{},exportFile:async f=>f,getKey:()=>key,setKey:()=>{}});
   await app.initialize();
   const report=await safePath(base,prefix+'runs.json');
+  console.log('Pack test report',prefix+'runs.json','observation seconds',soakSeconds);
   const rows:Row[]=await fs.readFile(report,'utf8').then(s=>JSON.parse(s)).catch(e=>{if(e.code!=='ENOENT')throw e;return []});
   const seen=new Set(rows.map(providerId));const titles=new Set(rows.filter(r=>r.passed).map(x=>normalize(x.title)));
   let interrupted=false, installCount=0, turn=0;
@@ -107,6 +112,14 @@ async function main(){
       }
       assert(!interrupted&&store.server(id).status==='running'&&store.server(id).runtimeVerified,'Server did not become ready');
       row.marker=app.runtime.logs(id).some(l=>startupIndicator(l.text,s.kind));assert(row.marker);
+      // A successful first ping can precede a world-generation or mod startup failure.
+      // Keep the server alive and require the independent status and command checks later.
+      for(let i=0;i<soakSeconds&&!interrupted;i++){
+        await sleep(1000);
+        const current=store.server(id);
+        if(current.status!=='running'||!app.runtime.isRunning(id))throw Error(current.error||'Server stopped during startup observation');
+      }
+      assert(!interrupted);
       await phase(row,'status');
       let status;
       for(let i=0;i<8;i++){

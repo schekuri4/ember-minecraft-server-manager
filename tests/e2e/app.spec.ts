@@ -178,6 +178,17 @@ test('first launch, catalog, navigation, settings persistence and responsive lay
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Connected catalogs' })).toBeVisible();
   await expect(page.getByLabel('CurseForge API key')).toHaveAttribute('type','password');
+  const eula = page.getByRole('region', {name:'Minecraft EULA',exact:true});
+  const accept = eula.getByRole('button',{name:'Accept for new servers'});
+  await expect(accept).toBeDisabled();
+  await eula.getByRole('checkbox').check();
+  await accept.click();
+  await expect(eula.getByRole('button',{name:'Ask each time'})).toBeVisible();
+  await expect.poll(()=>page.evaluate(async()=>Boolean((await window.ember.invoke('app.bootstrap', undefined)).futureEulaAcceptedAt))).toBe(true);
+  await eula.getByRole('button',{name:'Ask each time'}).click();
+  await expect(accept).toBeDisabled();
+  await expect(eula.getByRole('checkbox')).not.toBeChecked();
+  await expect.poll(()=>page.evaluate(async()=>Boolean((await window.ember.invoke('app.bootstrap', undefined)).futureEulaAcceptedAt))).toBe(false);
   const driveSettings = page.getByRole('region', { name: 'Google Drive', exact: true });
   await expect(driveSettings).toContainText('Google Drive for desktop');
   await expect(driveSettings.getByRole('button', { name: 'Open Google Drive', exact: true }).or(driveSettings.getByRole('button', { name: 'Get Google Drive', exact: true })).first()).toBeVisible();

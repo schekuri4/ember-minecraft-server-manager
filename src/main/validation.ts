@@ -53,6 +53,10 @@ const install = z.object({
 });
 export const commandSchemas: Record<CommandName, z.ZodType> = {
   "app.bootstrap": z.undefined(),
+  "app.eulaPreference": z.union([
+    z.strictObject({action:z.literal('accept-for-new-servers'),acknowledged:z.literal(true)}),
+    z.strictObject({action:z.literal('ask-each-time')}),
+  ]),
   "app.settings": z.object({
     theme: z.enum(["dark", "light", "system"]).optional(),
     storagePath: pathname.optional(),

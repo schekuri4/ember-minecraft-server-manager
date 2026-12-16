@@ -1,5 +1,7 @@
 # Live modpack checks
 
+For the latest rerun and additional regression cases, see [0.3.3 live modpack results](MODPACK_TESTS_0.3.3.md). The results below describe the original run.
+
 On December 14, 2026, **101 distinct modpacks** passed on Windows x64 with Ember during development of version 0.1.2. These include 73 from Modrinth and 28 from CurseForge. The run covered 156 distinct projects in 188 attempts. Retrying a project after a fix never increases the project count. The tables show a successful run where available and the last unsuccessful attempt otherwise.
 
 ## What a pass means

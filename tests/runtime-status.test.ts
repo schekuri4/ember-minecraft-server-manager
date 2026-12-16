@@ -20,15 +20,31 @@ function varint(n: number) {
   do { const part = n & 127; n >>>= 7; bytes.push(n ? part | 128 : part); } while (n);
   return Buffer.from(bytes);
 }
-function packet(status: unknown) {
+function packet(status: unknown, extra = Buffer.alloc(0)) {
   const text = Buffer.from(JSON.stringify(status));
-  const body = Buffer.concat([Buffer.from([0]), varint(text.length), text]);
+  const body = Buffer.concat([Buffer.from([0]), varint(text.length), text, extra]);
   return Buffer.concat([varint(body.length), body]);
 }
 const version = { name: '1.18.2', protocol: 758 };
 const players = { online: 0, max: 20 };
 
 describe('Minecraft readiness status', () => {
+  it.each([{name:'Pack',version:'1'}, {name:'Modded 🧱'.repeat(30),version:'2',releaseType:'release',projectId:123}])('accepts a bounded pack extension without merging it into status',async info=>{
+    const reply=queryStatus(25565), extra=Buffer.from(JSON.stringify(info));
+    const data=packet({version,players}, Buffer.concat([varint(extra.length),extra]));
+    for (const byte of data) socket.emit('data',Buffer.from([byte]));
+    await expect(reply).resolves.toEqual({version,players});
+  });
+  it.each(['{}','invalid','{"name":"bad","version":null}','{"name":"test","version":"one","players":{}}',JSON.stringify({name:'x'.repeat(4096),version:'1'})])('rejects unknown or oversized status extensions %#',async source=>{
+    const reply=queryStatus(25565), extra=Buffer.from(source);
+    socket.emit('data',packet({version,players},Buffer.concat([varint(extra.length),extra])));
+    await expect(reply).rejects.toThrow(/string length/);
+  });
+  it('never uses a valid pack extension as evidence of a healthy server',async()=>{
+    const reply=queryStatus(25565), extra=Buffer.from('{"name":"Pack","version":"one"}');
+    socket.emit('data',packet({},Buffer.concat([varint(extra.length),extra])));
+    await expect(reply).rejects.toThrow(/status payload/);
+  });
   it('accepts an early version-only response across fragmented multibyte lengths', async () => {
     const reply = queryStatus(25565);
     const status = { version, description: 'Welcome '.repeat(35) };

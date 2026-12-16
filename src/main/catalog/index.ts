@@ -205,6 +205,13 @@ export class Catalog implements CatalogService {
     }
     return result.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
   }
+  /** Fetch metadata only. Never request or reconstruct a restricted download URL. */
+  async curseForgeFiles(ids: number[]): Promise<CatalogVersion[]> {
+    if (!ids.length || ids.length > 100 || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new Error('Invalid CurseForge file IDs.');
+    const response = await requestJson<{data: CFFile[]}>(`${CF}/mods/files`, this.cfHeaders(), 60_000, {body: {fileIds: ids}});
+    if (!Array.isArray(response.data) || response.data.length > ids.length) throw new Error('Invalid CurseForge file metadata.');
+    return response.data.filter(f => ids.includes(f.id) && !f.isServerPack).map(mapCurseForgeVersion);
+  }
   async version(provider: Provider, projectId: string, versionId: string): Promise<CatalogVersion> {
     if (provider === 'modrinth') {
       const raw = await requestJson<MRVersion>(`${MR}/version/${encodeURIComponent(versionId)}`);

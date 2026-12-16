@@ -42,7 +42,7 @@ export function mixinBridgeClasses() {
   };
 }
 
-export function coreContainerClass(options: { className?: string; id?: string; noId?: boolean; noVersion?: boolean; wrongSuperclass?: boolean; dynamicGetter?: boolean; unknownMutation?: boolean; dependencies?: boolean; branch?: boolean; handlers?: boolean; decoyLiteral?: boolean; overwrite?: boolean; displayFields?:boolean; dynamicRequirements?:boolean } = {}) {
+export function coreContainerClass(options: { className?: string; id?: string; noId?: boolean; noVersion?: boolean; wrongSuperclass?: boolean; dynamicGetter?: boolean; unknownMutation?: boolean; dependencies?: boolean; branch?: boolean; handlers?: boolean; decoyLiteral?: boolean; overwrite?: boolean; displayFields?:boolean; dynamicRequirements?:boolean; minecraftRange?:string; unexpectedCall?:boolean } = {}) {
   const owner = 'net/minecraftforge/fml/common/ModMetadata', dummy = 'net/minecraftforge/fml/common/DummyModContainer';
   const methods: Method[] = [{ name: '<init>', descriptor: '()V', handlers: options.handlers, code(pool) {
     const output = [join(b(42, 187), u2(pool.clazz(owner)), b(89, 183), u2(pool.method(owner, '<init>', '()V')), b(183), u2(pool.method(dummy, '<init>', `(L${owner};)V`)), b(42, 182), u2(pool.method(dummy, 'getMetadata', `()L${owner};`)), b(76))];
@@ -59,6 +59,11 @@ export function coreContainerClass(options: { className?: string; id?: string; n
     output.push(b(177)); return Buffer.concat(output);
   } }];
   if (options.dynamicGetter) methods.push({ name: 'getModId', descriptor: '()Ljava/lang/String;', code: pool => join(b(19), u2(pool.string('dynamic')), b(176)) });
+  if (options.minecraftRange) {
+    const pkg='net/minecraftforge/fml/common/versioning/';
+    methods.push({name:'acceptableMinecraftVersionRange',descriptor:`()L${pkg}VersionRange;`,code:pool=>join(
+      b(19),u2(pool.string(options.minecraftRange!)),b(184),u2(pool.method(options.unexpectedCall?'example/Other':pkg+'VersionParser','parseRange',`(Ljava/lang/String;)L${pkg}VersionRange;`)),b(176))});
+  }
     if (options.dynamicRequirements) methods.push({ name:'getRequirements', descriptor:'()Ljava/util/Set;', code:()=>b(1,176) });
   return classFile(options.className || 'example/CoreContainer', options.wrongSuperclass ? 'java/lang/Object' : dummy, [], methods);
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3 - 2026-12-16
+
+- Added an optional **Settings → Minecraft EULA** preference. Explicit acceptance can cover future servers and copies. Existing instances, imports, restores and Velocity are excluded.
+- Fixed duplicate IDs in fresh Forge and NeoForge packs when server requirements or an exact pack file checksum identify one compatible JAR. The unused file is preserved as `.disabled`. Retry can repair previously failed, unplayed instances in place.
+- Improved Forge 1.12.2 checks for legacy version text, package APIs and bundled coremods without loading Java classes or rewriting JARs.
+- Separated default Simple Voice Chat UDP ports on new catalog servers. Kept custom host and port settings intact.
+- Recognized valid extended status replies from modded servers and avoided marking a server as ready when it immediately starts shutting down.
+- Extended the live mod tests to boot servers containing both Modrinth and CurseForge additions. See [modpack results](docs/MODPACK_TESTS_0.3.3.md).
+
 ## 0.3.2 - 2026-12-16
 
 - Find Modrinth and CurseForge modpacks that include or exclude a selected mod. Exclusions require verified contents for the inspected client release.

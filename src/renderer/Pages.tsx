@@ -147,6 +147,37 @@ export function BackupsPage() {
     {!deleted && <DriveBackupPanel localBusy={busy} serverId={serverId || undefined}/>}
   </>;
 }
+function EulaPreference() {
+  const app = useApp();
+  const accepted = app.data.futureEulaAcceptedAt;
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function change() {
+    if (busy || (!accepted && !checked)) return;
+    setBusy(true);
+    try {
+      await app.run(async () => {
+        await invoke('app.eulaPreference', accepted ? {action:'ask-each-time'} : {action:'accept-for-new-servers',acknowledged:true});
+        setChecked(false);
+        await app.refresh();
+      }, accepted ? 'Ember will ask for each new server.' : 'EULA acceptance saved for new Minecraft servers.');
+    } finally { setBusy(false); }
+  }
+  return <section className="panel settings-section" aria-label="Minecraft EULA">
+    <SectionTitle title="Minecraft EULA" caption="Choose how Ember handles new Minecraft servers on this PC.">
+      <Badge tone={accepted ? 'green' : 'neutral'}>{accepted ? 'Saved' : 'Ask each time'}</Badge>
+    </SectionTitle>
+    <p className="muted small">Applies to new servers, modpack installs and copies. Existing servers, imports, restores and Velocity proxies stay unchanged.</p>
+    {accepted ? <p className="small" role="status">Accepted on {new Date(accepted).toLocaleDateString()}. Ember will use this acceptance for new servers.</p> :
+      <label className="check-row"><input type="checkbox" checked={checked} disabled={busy} onChange={event=>setChecked(event.target.checked)}/>
+        <span>I have read and agree to the Minecraft EULA for all new Minecraft servers I create with Ember on this PC.</span>
+      </label>}
+    <div className="row-between">
+      <Button variant="ghost" onClick={()=>void app.run(()=>invoke('app.openExternal',{url:'https://www.minecraft.net/en-us/eula'}))}>Read the Minecraft EULA <ExternalLink size={13}/></Button>
+      <Button busy={busy} disabled={!accepted && !checked} variant={accepted?'secondary':'primary'} onClick={()=>void change()}>{accepted?'Ask each time':'Accept for new servers'}</Button>
+    </div>
+  </section>;
+}
 export function SettingsPage() {
   const app = useApp(); const [settings, setSettings] = useState<AppSettings>(app.data.settings); const [key, setKey] = useState(''); const [keyChanged, setKeyChanged] = useState(false); const [busy, setBusy] = useState(false); const [javaBusy, setJavaBusy] = useState(false); const [major, setMajor] = useState(21);
   const runtimes = useAsync(() => invoke('app.runtimes', undefined), []);
@@ -155,6 +186,7 @@ export function SettingsPage() {
   const update = <K extends keyof AppSettings>(name: K, value: AppSettings[K]) => setSettings(s => ({ ...s, [name]: value }));
   return <><PageTitle eyebrow="MAKE YOURSELF AT HOME" title="Settings" description="A workshop that works your way."><Button variant="primary" icon={<Check size={16}/>} busy={busy} onClick={() => void save()}>Save changes</Button></PageTitle><div className="settings-layout"><div className="settings-main"><section className="panel settings-section"><SectionTitle title="Appearance" caption="Choose the atmosphere for your workspace."/><div className="theme-picker">{(['dark','light','system'] as const).map(theme => <button key={theme} className={`theme-card theme-${theme} ${settings.theme === theme ? 'selected' : ''}`} onClick={() => update('theme', theme)}><div className="theme-preview"><i/><span/><span/></div><span>{titleCase(theme)}{settings.theme === theme && <Check size={15}/>}</span></button>)}</div></section>
       <PlayitSettings/>
+      <EulaPreference/>
       <section className="panel settings-section"><SectionTitle title="Storage & resources" caption="Everything stays on your machine."/><Field label="Server storage location" help="Changes apply to new servers. Existing server locations remain recorded."><div className="input-action"><input value={settings.storagePath} readOnly/><Button icon={<Folder size={15}/>} onClick={async () => { const path = await app.run(() => invoke('app.pickFile', { type: 'directory' })); if (path) update('storagePath',path); }}>Browse</Button></div></Field><div className="form-grid"><Field label="Default maximum memory"><select value={settings.defaultMemory} onChange={e => update('defaultMemory',Number(e.target.value))}>{[1024,2048,3072,4096,6144,8192,12288,16384].map(m => <option value={m} key={m}>{m/1024} GB</option>)}</select></Field><Field label="Concurrent downloads"><select value={settings.downloadConcurrency} onChange={e => update('downloadConcurrency',Number(e.target.value))}>{[1,2,3,4,6,8].map(n => <option key={n}>{n}</option>)}</select></Field></div></section>
       <section className="panel settings-section"><SectionTitle title="Connected catalogs" caption="Discover projects through their official APIs."/><div className="integration-title"><span className="provider-tile modrinth">M</span><div><strong>Modrinth</strong><p>Open catalog · No API key needed</p></div><Badge tone="green">Available</Badge></div><div className="integration-title"><span className="provider-tile curseforge">C</span><div><strong>CurseForge</strong><p>Authorized API access</p></div><Badge tone={app.data.settings.curseforgeConfigured ? 'green' : 'amber'}>{app.data.settings.curseforgeConfigured ? 'Key configured' : 'Setup needed'}</Badge></div><Field label="CurseForge API key" help="Stored encrypted by the operating system. Keys are never returned to the interface."><input type="password" autoComplete="off" value={key} onChange={e => { setKey(e.target.value); setKeyChanged(true); }} placeholder={app.data.settings.curseforgeConfigured ? 'Saved securely · enter a new key to replace' : 'Paste an authorized CurseForge API key'}/></Field><div className="row-between"><Button variant="ghost" icon={<ExternalLink size={14}/>} onClick={() => void app.run(() => invoke('app.openExternal', { url: 'https://console.curseforge.com/' }))}>CurseForge developer console</Button>{app.data.settings.curseforgeConfigured && <Button variant="ghost" onClick={async () => { if (await app.confirm('Remove the saved API key?', 'CurseForge discovery and downloads will require a new key.')) { setKey(''); setKeyChanged(true); app.notify('Key will be removed when you save changes.'); } }}>Remove key</Button>}</div>
         <label className="check-row"><input type="checkbox" checked={settings.backgroundPackIndex} onChange={event=>update('backgroundPackIndex',event.target.checked)}/>Refresh the modpack index in the background</label>

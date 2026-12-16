@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2 - 2026-12-16
+
+- Find Modrinth and CurseForge modpacks that include or exclude a selected mod. Exclusions require verified contents for the inspected client release.
+- See up to three popular matching packs on a mod's About tab. Check more packs on demand or enable background updates in Connected catalogs.
+- Keep search results locally and show how many packs have been verified. Completed searches can be checked again after 24 hours.
+
+Thanks to [@revanthBottu](https://github.com/revanthBottu) for [the original contribution](https://github.com/schekuri4/ember-minecraft-server-manager/pull/1).
+
 ## 0.3.1 - 2026-12-14
 
 - Recognize Minecraft 26.4 save confirmations and retry brief file locks or changing region files on older worlds. Restore automatic saving before compressing or copying a live backup.

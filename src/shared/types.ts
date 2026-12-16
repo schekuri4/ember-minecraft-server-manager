@@ -21,6 +21,8 @@ export interface CatalogProject {
   categories: string[]; gameVersions: string[]; loaders: string[]; updatedAt?: string; createdAt?: string; categorySlugs?: string[];
   serverSide?: 'required' | 'optional' | 'unsupported' | 'unknown'; body?: string; websiteUrl: string;
   projectType: 'modpack' | 'mod' | 'plugin';
+  /** Present on indexed results only. The matching release can differ from the newest one. */
+  inspectedReleaseId?: string;
 }
 export interface CatalogFile { id?: string; name: string; url?: string; size: number; hashes: Record<string,string>; primary?: boolean; }
 export interface CatalogDependency { projectId?: string; versionId?: string; type: 'required' | 'optional' | 'incompatible' | 'embedded'; }

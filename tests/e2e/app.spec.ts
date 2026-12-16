@@ -42,7 +42,7 @@ test('filters modpacks by included or excluded mods and opens related packs from
       { project_id: 'Popular', title: 'Popular Pack', slug: 'popular-pack', downloads: 1000 },
       { project_id: 'Plain', title: 'Plain Pack', slug: 'plain-pack', downloads: 600 },
       { project_id: 'Partial', title: 'Partial Pack', slug: 'partial-pack', downloads: 300 },
-    ].map(pack => ({ ...pack, project_type: 'modpack', description: 'Fixture pack', categories: ['fabric'], versions: ['1.21.1'], date_modified: '2026-01-01' }));
+    ].map(pack => ({ ...pack, project_type: 'modpack', description: 'Fixture pack', categories: ['fabric'], versions: ['1.21.1', '26.4'], date_modified: '2026-01-01' }));
     const mod = { project_id: 'SodiumFixture', id: 'SodiumFixture', title: 'Sodium Fixture', slug: 'sodium-fixture', description: 'Fixture mod', downloads: 100, project_type: 'mod' };
     globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
@@ -58,10 +58,12 @@ test('filters modpacks by included or excluded mods and opens related packs from
       }
       if (url.pathname === '/v2/version_files') return Response.json({ [data.hash]: { project_id: mod.id } });
       if (url.pathname === `/v2/project/${mod.id}`) return Response.json(mod);
+      if (url.pathname === '/v2/project/Popular') return Response.json({ ...projects[0], id: 'Popular' });
       if (url.pathname.endsWith('/version')) {
         const id = url.pathname.split('/').at(-2);
         if (id === mod.id) return Response.json([]);
-        return Response.json([{ id: `${id}One`, project_id: id, name: 'Release', version_number: '1', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-01-01', version_type: 'release', files: id === 'Partial' ? [] : [{ filename: 'pack.mrpack', primary: true, hashes: {}, url: `https://cdn.modrinth.com/fixture/${id}.mrpack` }] }]);
+        const beta = { id: `${id}Beta`, project_id: id, name: 'Newer beta', version_number: '2', game_versions: ['26.4'], loaders: ['fabric'], date_published: '2026-02-01', version_type: 'beta', files: [] };
+        return Response.json([beta, { id: `${id}One`, project_id: id, name: 'Release', version_number: '1', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-01-01', version_type: 'release', files: id === 'Partial' ? [] : [{ filename: 'pack.mrpack', primary: true, hashes: {}, url: `https://cdn.modrinth.com/fixture/${id}.mrpack` }] }]);
       }
       return Response.json({}, { status: 404 });
     };
@@ -86,7 +88,17 @@ test('filters modpacks by included or excluded mods and opens related packs from
   await related.getByRole('button', { name: 'Find more modpacks' }).click();
   await expect(page.getByLabel('Mod membership filter')).toHaveValue('include');
   await expect(page.locator('.project-card h3')).toHaveText(['Popular Pack']);
+  await expect(page.locator('.project-card-footer')).toContainText('Checked · 1.21.1');
   await noHorizontalOverflow();
+  await page.getByRole('heading', { name: 'Popular Pack', exact: true }).click();
+  const release = page.locator('.install-panel select').last();
+  await expect(release).toHaveValue('PopularOne');
+  await release.selectOption('PopularBeta');
+  await expect(page.getByText('The mod filter was checked on a different release.')).toBeVisible();
+  await release.selectOption('PopularOne');
+  await page.getByRole('button', { name: 'Install server', exact: true }).click();
+  await expect(page.getByRole('dialog').locator('select').first()).toHaveValue('PopularOne');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const background = page.getByRole('checkbox', { name: 'Refresh the modpack index in the background' });
   await expect(background).not.toBeChecked();

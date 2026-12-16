@@ -180,9 +180,20 @@ export class PackIndex {
     const sort = query.sort || 'downloads';
     const offset = query.offset || 0;
     const total = this.rows<{ total: number }>(`SELECT COUNT(*) AS total ${from}`, values)[0].total;
-    const projects = this.rows<{ project: string }>(`SELECT p.project ${from} ORDER BY ${ranking[sort]}p.downloads DESC, p.id LIMIT ? OFFSET ?`,
+    const rows = this.rows<{ project: string; release_id: string | null; versions: string | null; loaders: string | null }>(`SELECT p.project, p.release_id,
+      (SELECT group_concat(value) FROM pack_facets WHERE provider = p.provider AND pack_id = p.id AND kind = 'version') AS versions,
+      (SELECT group_concat(value) FROM pack_facets WHERE provider = p.provider AND pack_id = p.id AND kind = 'loader') AS loaders
+      ${from} ORDER BY ${ranking[sort]}p.downloads DESC, p.id LIMIT ? OFFSET ?`,
       [...values, ...(sort === 'relevance' ? [query.query.trim()] : []), query.limit || 20, offset]);
-    return { projects: projects.map(row => JSON.parse(row.project) as CatalogProject), total, offset, packIndex: this.coverage(query) };
+    const projects = rows.map(row => {
+      const project = JSON.parse(row.project) as CatalogProject;
+      if (!row.release_id) return project;
+      // A project can advertise other versions, including a newer beta with different mods.
+      return { ...project, inspectedReleaseId: row.release_id,
+        gameVersions: query.minecraftVersion ? [query.minecraftVersion] : row.versions?.split(',') ?? [],
+        loaders: row.loaders?.split(',') ?? [] };
+    });
+    return { projects, total, offset, packIndex: this.coverage(query) };
   }
 
   close() { this.db.close(); }

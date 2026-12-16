@@ -81,6 +81,9 @@ it('indexes Modrinth client manifests by hash and answers filtered and ranked se
   expect((await catalog.search({ ...query, offset: 1, limit: 1 })).projects.map(pack => pack.id)).toEqual(['WithMod']);
   expect((await catalog.search({ ...query, query: 'mechan mach', category: 'technology', loader: 'fabric', minecraftVersion: '1.21.1' })).total).toBe(2);
   expect((await catalog.search({ ...query, minecraftVersion: '1.20.1' })).total).toBe(0);
+  expect((await catalog.search(query)).projects[0]).toMatchObject({
+    inspectedReleaseId: 'MorePopularVersion', gameVersions: ['1.21.1'], loaders: ['fabric'],
+  });
   expect((await catalog.search({ ...query, modFilter: { modId: 'ModA', mode: 'exclude' } })).projects.map(pack => pack.id)).toEqual(['WithoutMod']);
   await catalog.indexPacks(scope);
   expect(fetcher).toHaveBeenCalledTimes(networkCalls);

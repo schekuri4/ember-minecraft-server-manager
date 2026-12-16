@@ -38,7 +38,7 @@ Servers bind to `127.0.0.1` by default. LAN access requires deliberately changin
 2. Choose **Check packs** to inspect a batch. **Search more** checks the next batch. Each batch can download up to 12 pack archives of up to 32 MiB each. Results are saved locally, so changing the selected mod can use packs already checked.
 3. To keep checking automatically, enable **Settings → Connected catalogs → Refresh the modpack index in the background** and save changes. This is off by default. When enabled, Ember checks popular and recently updated packs at startup and 15 minutes after each pass. This can use significant bandwidth.
 
-Results cover the default client contents of one current release per pack, preferring a stable release. **Excludes** omits packs with unverified contents. A missing result may mean Ember has yet to check that pack.
+Results cover the default client contents of one current release per pack, preferring a stable release. Ember marks that release **Checked** and selects it when you open a match. Other releases can have different mods. **Excludes** omits packs with unverified contents. A missing result may mean Ember has yet to check that pack.
 
 On a mod's **About** tab, **Popular modpacks with this mod** shows up to three indexed matches, ordered by downloads.
 

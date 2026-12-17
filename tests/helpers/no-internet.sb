@@ -1,0 +1,6 @@
+; macOS sandbox profile for live tests: allow everything except outbound TCP/UDP to non-local hosts.
+; Usage: sandbox-exec -f tests/helpers/no-internet.sb <command>
+(version 1)
+(allow default)
+(deny network-outbound (remote tcp) (remote udp))
+(allow network-outbound (remote ip "localhost:*"))

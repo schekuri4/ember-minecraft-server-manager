@@ -152,7 +152,7 @@ export class PlayitManager {
       await this.daemon.install(signal);
     } catch {
       throw new PlayitError(
-        'Could not install the verified Windows playit.gg agent. Check internet access and disk space, then retry.',
+        'Could not install the verified playit.gg agent. Check internet access and disk space, then retry.',
       );
     }
     signal.throwIfAborted();
@@ -172,7 +172,7 @@ export class PlayitManager {
         try {
           this.host.saveKey(key);
         } catch {
-          throw new PlayitError('Windows could not securely save the playit.gg link. Retry setup.');
+          throw new PlayitError('This computer could not securely save the playit.gg link. Retry setup.');
         }
         this.setupJob = undefined;
         this.error = undefined;

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import os from "node:os";
 import { EventEmitter, once } from "node:events";
 import * as fs from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
@@ -194,11 +195,80 @@ describe("private playit.gg process", () => {
       expect(child.kill).not.toHaveBeenCalled();
     },
   );
+
+  describe.runIf(process.platform === "darwin")("on macOS", () => {
+    const option = (args: string[], name: string) => args[args.indexOf(name) + 1];
+
+    it("isolates its process, keeps the token out of the command, and removes its private folder on stop", async () => {
+      const child = localChild();
+      const secret = token();
+      await agent.start(base, secret, vi.fn());
+      const [executable, args, options] = spawn.mock.calls[0];
+      expect(executable).toBe(path.join(root, "test.exe"));
+      expect(options).toMatchObject({ stdio: "ignore", shell: false, detached: false, env: { API_BASE: base } });
+      expect(options.env).not.toHaveProperty("PATH");
+      expect(options.env).not.toHaveProperty("CURSEFORGE_API_KEY");
+      expect(JSON.stringify([args, options]).includes(secret)).toBe(false);
+
+      const socket = option(args, "--socket-path");
+      const fifo = option(args, "--secret-path");
+      const directory = path.dirname(fifo);
+      expect(path.dirname(socket)).toBe(directory);
+      expect(socket.length).toBeLessThanOrEqual(100);
+      expect((await fs.stat(directory)).mode & 0o777).toBe(0o700);
+      expect((await fs.stat(fifo)).isFIFO()).toBe(true);
+      expect((await fs.stat(fifo)).mode & 0o777).toBe(0o600);
+      // The token is only ever readable by a process that opens the FIFO.
+      expect(await fs.readFile(fifo, "utf8")).toBe(secret);
+      expect(await fs.readdir(root)).toEqual([]);
+
+      const stopping = agent.stop();
+      expect(child.kill).toHaveBeenCalledOnce();
+      child.emit("exit");
+      await stopping;
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("reports an unexpected exit and still removes its private folder", async () => {
+      const child = localChild();
+      const report = vi.fn();
+      await agent.start(base, token(), report);
+      const directory = path.dirname(option(spawn.mock.calls[0][1], "--secret-path"));
+      child.exitCode = 1;
+      child.emit("exit");
+      expect(report).toHaveBeenLastCalledWith(false, expect.stringMatching(/unexpected/), []);
+      await agent.stop();
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("force-kills an agent that ignores the first request to stop", async () => {
+      const child = localChild();
+      await agent.start(base, token(), vi.fn());
+      const directory = path.dirname(option(spawn.mock.calls[0][1], "--secret-path"));
+      const stopping = agent.stop();
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(child.kill).toHaveBeenLastCalledWith();
+      await vi.waitFor(() => expect(child.kill).toHaveBeenLastCalledWith("SIGKILL"), { timeout: 5000 });
+      child.emit("exit");
+      await stopping;
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    }, 10_000);
+
+    it("does not block stop when the agent never opens the secret pipe", async () => {
+      const child = localChild();
+      await agent.start(base, token(), vi.fn());
+      const stopping = agent.stop();
+      child.emit("exit");
+      await stopping;
+      expect(await agent.stop()).toBeUndefined();
+    });
+  });
 });
 
 async function readFixture(overrides: Record<string, unknown>, tunnels: unknown[] = []) {
-  const pipe =
-    process.platform === "win32" ? "\\\\.\\pipe\\ember-fixture-" + randomUUID() : path.join(root, "ipc");
+  // A Unix socket path is limited to about 100 characters, so keep it out of the repository tree.
+  const shortDirectory = process.platform === "win32" ? undefined : await fs.mkdtemp(path.join(os.tmpdir(), "ep-fx-"));
+  const pipe = shortDirectory ? path.join(shortDirectory, "ipc") : "\\\\.\\pipe\\ember-fixture-" + randomUUID();
   const pid = process.pid;
   const server = createServer((socket) => {
     socket.on("error", () => socket.destroy());
@@ -222,6 +292,7 @@ async function readFixture(overrides: Record<string, unknown>, tunnels: unknown[
     return await readDaemonStatus(pipe, pid, new AbortController().signal);
   } finally {
     server.close();
+    if (shortDirectory) await fs.rm(shortDirectory, { recursive: true, force: true });
   }
 }
 

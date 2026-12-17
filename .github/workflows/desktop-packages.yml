@@ -36,25 +36,29 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:e2e
-      - name: Package and test Windows installer and portable
+      - name: Build Windows installer and portable
+        if: runner.os == 'Windows'
+        run: npx --no-install electron-builder --win nsis portable --x64 --publish never
+      - name: Install and launch the Windows app
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          npx --no-install electron-builder --win nsis portable --x64 --publish never
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $dest = Join-Path $PWD '.local/installer/Ember'
           $setup = Start-Process -FilePath "release/Ember-Setup-$version-x64.exe" -ArgumentList "/S /D=$dest" -WindowStyle Hidden -PassThru -Wait
           if ($setup.ExitCode) { throw "Installer failed with code $($setup.ExitCode)" }
           node scripts/check-release.mjs "$dest/Ember.exe" x64
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node scripts/smoke-portable.mjs
-      - name: Package and test macOS disk image and archive
+      - name: Verify portable launch and restart
+        if: runner.os == 'Windows'
+        run: node scripts/smoke-portable.mjs
+      - name: Build macOS disk image and archive
+        if: runner.os == 'macOS'
+        run: npx --no-install electron-builder --mac dmg zip "--$ARCH" --publish never
+      - name: Verify and launch both Mac packages
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          npx --no-install electron-builder --mac dmg zip "--$ARCH" --publish never
           version=$(node -p "require('./package.json').version")
           base="release/Ember-$version-mac-$ARCH"
           check="$PWD/.local/mac-package"

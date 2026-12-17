@@ -5,6 +5,7 @@ import { createConnection, createServer } from 'node:net';
 import { PlayitApi, joinAddress } from '../src/main/playit/api';
 import { AgentGateway, GameRelay } from '../src/main/playit/relay';
 import { validateCommand } from '../src/main/validation';
+import { postToGateway } from './playit-gateway-client';
 
 const ok = (data: unknown) => Response.json({ status: 'success', data });
 const key = randomBytes(32).toString('hex'),
@@ -203,14 +204,7 @@ describe('playit.gg provider boundaries', () => {
     });
     const base = await gateway.open();
     const post = (path: string, token?: string, origin?: string) =>
-      fetch(base + path, {
-        method: 'POST',
-        headers: {
-          Authorization: 'Agent-Key ' + token,
-          ...(origin ? { Origin: origin } : {}),
-        },
-        body: '{}',
-      });
+      postToGateway(base, path, token, {}, origin);
     for (const secret of [undefined, key, randomBytes(32).toString('hex')])
       expect((await post('/v1/agents/rundata', secret)).status).toBe(403);
     expect((await post('/v1/agents/rundata', gateway.token, 'https://example.org')).status).toBe(403);
@@ -237,12 +231,7 @@ describe('playit.gg provider boundaries', () => {
     const onError = vi.fn();
     gateway = new AgentGateway({ api, key, agentId: agent_id, permissions, selected: () => [], onError });
     const base = await gateway.open();
-    const getRoute = () =>
-      fetch(base + '/agents/routing/get', {
-        method: 'POST',
-        body: '{}',
-        headers: { Authorization: 'Agent-Key ' + gateway!.token },
-      });
+    const getRoute = () => postToGateway(base, '/agents/routing/get', gateway!.token);
     const shared = await getRoute();
     expect(shared.ok).toBe(true);
     expect((await shared.json()).data.targets4).toEqual(['192.0.2.3']);
@@ -269,12 +258,7 @@ describe('playit.gg provider boundaries', () => {
       onError: () => {},
     });
     const base = await gateway.open();
-    const post = (path: string, obj: unknown) =>
-      fetch(base + path, {
-        method: 'POST',
-        headers: { Authorization: 'Agent-Key ' + gateway!.token },
-        body: JSON.stringify(obj),
-      });
+    const post = (path: string, obj: unknown) => postToGateway(base, path, gateway!.token, obj);
     const route = await (await post('/agents/routing/get', {})).json();
     expect(route.data.agent_id).toBe(agent_id);
     expect((await post('/proto/register', { url: 'https://example.org' })).status).toBe(502);

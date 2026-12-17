@@ -8,6 +8,7 @@ import type { PlayitStatus, ServerRecord } from '../src/shared/types';
 import { PlayitManager } from '../src/main/playit/manager';
 import { Store } from '../src/main/store';
 import type { Daemon } from '../src/main/playit/session';
+import { postToGateway } from './playit-gateway-client';
 
 const token = () => randomBytes(32).toString('hex');
 const ok = (data: unknown) => Response.json({ status: 'success', data });
@@ -108,11 +109,7 @@ class Fixture {
   };
   async poll() {
     const current = this.connection!;
-    const res = await fetch(current.base + '/v1/agents/rundata', {
-      method: 'POST',
-      headers: { Authorization: 'Agent-Key ' + current.token },
-      body: '{}',
-    });
+    const res = await postToGateway(current.base, '/v1/agents/rundata', current.token);
     const result = (await res.json()) as {
       data: { tunnels: { id: string; agent_config: { fields: { name: string; value: string }[] } }[] };
     };

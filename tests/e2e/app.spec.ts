@@ -256,7 +256,9 @@ test('playit.gg stays opt-in across startup, navigation and existing-server chan
   const toggle=()=>share().getByRole('switch',{name:'Share publicly with playit.gg'});
   await visit();
   await expect(toggle()).not.toBeChecked();
-  await toggle().check();
+  // The controlled switch updates after playit.share has persisted over IPC.
+  await toggle().click();
+  await expect(toggle()).toBeChecked();
   await expect(share()).toContainText('Finish setup');
   await expect(share().getByRole('button',{name:'Copy public address'})).toHaveCount(0);
   await noHorizontalOverflow();
@@ -268,7 +270,7 @@ test('playit.gg stays opt-in across startup, navigation and existing-server chan
   await desktop.close();
   await launch(root);
   await visit();await expect(toggle()).toBeChecked();
-  await toggle().uncheck();
+  await toggle().click();
   await expect(toggle()).not.toBeChecked();
   const current=await page.evaluate(()=>window.ember.invoke('playit.status',undefined));
   expect(current).toMatchObject({linked:false,autoShareNew:false,servers:[{serverId:id,enabled:false,state:'private'}]});

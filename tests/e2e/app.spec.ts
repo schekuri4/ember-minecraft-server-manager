@@ -2,11 +2,14 @@ import { test, expect, _electron as electron, type ElectronApplication, type Pag
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { ZipFile } from 'yazl';
 import { Store } from '../../src/main/store';
 import type { BackupRecord,ServerRecord } from '../../src/shared/types';
 
 const workspace = path.resolve('.');
+// The electron package resolves to the right executable on every platform.
+const electronExecutable: string = createRequire(import.meta.url)('electron');
 const screenshots = path.resolve('.local/qa');
 let desktop: ElectronApplication;
 let page: Page;
@@ -15,7 +18,7 @@ async function launch(root: string) {
   const env: Record<string,string> = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string,string] => typeof entry[1] === 'string')), EMBER_DATA_DIR: root, EMBER_NO_BOOTSTRAP_KEY: '1' };
   delete env.CURSEFORGE_API_KEY;
   delete env.ELECTRON_RUN_AS_NODE;
-  desktop = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron.exe'), args: [workspace], env });
+  desktop = await electron.launch({ executablePath: electronExecutable, args: [workspace], env });
   page = await desktop.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   return page;

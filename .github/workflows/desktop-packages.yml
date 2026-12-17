@@ -1,0 +1,84 @@
+name: Desktop packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.os }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    env:
+      ARCH: ${{ matrix.arch }}
+      EMBER_NO_BOOTSTRAP_KEY: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:e2e
+      - name: Package and test Windows installer and portable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npx --no-install electron-builder --win nsis portable --x64 --publish never
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $dest = Join-Path $PWD '.local/installer/Ember'
+          $setup = Start-Process -FilePath "release/Ember-Setup-$version-x64.exe" -ArgumentList "/S /D=$dest" -WindowStyle Hidden -PassThru -Wait
+          if ($setup.ExitCode) { throw "Installer failed with code $($setup.ExitCode)" }
+          node scripts/check-release.mjs "$dest/Ember.exe" x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/smoke-portable.mjs
+      - name: Package and test macOS disk image and archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --no-install electron-builder --mac dmg zip "--$ARCH" --publish never
+          version=$(node -p "require('./package.json').version")
+          base="release/Ember-$version-mac-$ARCH"
+          check="$PWD/.local/mac-package"
+          mkdir -p "$check/zip" "$check/disk"
+          ditto -x -k "$base.zip" "$check/zip"
+          hdiutil verify "$base.dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$check/disk" "$base.dmg"
+          trap 'hdiutil detach "$check/disk"' EXIT
+          for origin in zip disk; do
+            app="$check/$origin/Ember.app"
+            codesign --verify --deep --strict "$app"
+            test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+            test "$(lipo -archs "$app/Contents/MacOS/Ember")" = "$(uname -m)"
+          done
+          cmp "$check/zip/Ember.app/Contents/Resources/app.asar" "$check/disk/Ember.app/Contents/Resources/app.asar"
+          node scripts/check-release.mjs "$check/zip/Ember.app/Contents/MacOS/Ember" "$ARCH"
+          node scripts/check-release.mjs "$check/disk/Ember.app/Contents/MacOS/Ember" "$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Ember-${{ runner.os }}-${{ matrix.arch }}
+          path: |
+            release/Ember-*-${{ matrix.arch }}.exe
+            release/Ember-*-mac-${{ matrix.arch }}.dmg
+            release/Ember-*-mac-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5

@@ -1,7 +1,7 @@
 {
     "name":  "ember-server-manager",
-    "version":  "0.3.4",
-    "description":  "Minecraft server manager for Windows with playit.gg sharing, Modrinth and CurseForge modpacks, managed Java and live Google Drive backups",
+    "version":  "0.4.0",
+    "description":  "Minecraft server manager for Windows and macOS with playit.gg sharing, Modrinth and CurseForge modpacks, managed Java and live Google Drive backups",
     "author":  "Siddhartha Chekuri",
     "private":  true,
     "type":  "module",

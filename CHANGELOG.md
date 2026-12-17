@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 - 2026-12-16
+
+- Added macOS downloads for Apple silicon and Intel alongside Windows x64 Setup and Portable. Both Mac versions come as a DMG and a ZIP.
+- Added managed Java on macOS. Ember prefers native builds and explains when older Java releases need Rosetta 2 on Apple silicon.
+- Added the macOS playit.gg agent with checks for both the downloaded archive and the executable. Players using a Mac host's tunnel may share the same loopback address in the server logs.
+- Added a release workflow that installs or extracts each package on its target platform, checks the bundled files, and opens Ember with a fresh profile.
+
 ## 0.3.4 - 2026-12-16
 
 - Fixed missed Forge mod declarations, including Spartan Weaponry in RLCraft 2.9.3 and embedded libraries in older packs. Use **Retry installation** on an intact failed installation.

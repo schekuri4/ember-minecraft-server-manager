@@ -7,7 +7,7 @@ Ember has working desktop, installation and management workflows with real runti
 - For servers first launched on an older version, check **Server Settings** before starting. The Default Server Properties mod could replace the local address and port on first launch. Set the address to `127.0.0.1` and save the desired port for local use. Version 0.3.4 protects the first launch when the mod’s unused template is present. It leaves previously applied settings unchanged.
 - Review the [ranked modpack results](docs/MODPACK_TESTS_0.3.4.md) for tested versions and unresolved releases. These checks cover dedicated server startup and shutdown. They do not test a player joining with a matching client.
 - The five-copy limit covers each server's verified Ember backups in the connected location. Missing records, changed files or a failed cleanup can leave additional ZIPs. Local recovery snapshots and backups in a previously connected folder are independent.
-- The unpacked executable and actual portable bootstrap have smoke-test evidence. NSIS is built but has not been installed/uninstalled on the host. Artifacts are unsigned; publisher signing, isolated installer testing and broader soak tests remain release work.
+- The Windows release check runs Setup silently on a clean runner and opens the installed app. It also launches and restarts Portable. Interactive installation, upgrades over existing profiles, and uninstallation still need separate checks.
 - The normal Google Drive flow uses the official Drive for desktop app and an already-synchronized folder. No Cloud credentials are required. A real 1,499-byte test ZIP reached Google Drive with independently matching MD5 and SHA-256 checksums. Ordinary backup status remains **Copied / sync pending**: local copy verification cannot confirm Google's eventual upload. Check Drive's sync status. Authentication, paused sync, quota, offline state and account restrictions are controlled by Google's app. [TEST_RESULTS.md](TEST_RESULTS.md) records the precise evidence and limits.
 - CurseForge features require a valid API key configured at runtime; releases do not bundle one. Dependency audit status belongs in the test evidence and may change with upstream releases.
 
@@ -43,8 +43,10 @@ Start-on-open and crash restart are opt-in per server. They are app conveniences
 
 ## Platform and feature scope
 
-- Windows x64 is the tested packaging/managed-Java target. Other operating systems and architectures are unverified.
-- No dedicated Spigot BuildTools, Pufferfish, BungeeCord/Waterfall, Bedrock, Geyser/Floodgate or tunnel setup. Bukkit-compatible plugins use Paper/Purpur/Folia; Folia requires declared plugin support. NeoForge's separate 1.20.1 artifact is unsupported.
+- Ember 0.4.0 targets Windows x64, Apple silicon and Intel Macs. See [test evidence](TEST_RESULTS.md) for each platform. Windows builds are unsigned. Mac builds are ad hoc signed without Apple notarization and may be blocked at first launch.
+- On Apple silicon, some older Java releases such as 8 and 16 use Intel binaries and may require Rosetta 2. Live CurseForge installs and Google Drive folder sync need verification on macOS. Drive folder auto-detection is Windows-only.
+- On a Mac host, playit.gg can present every player as `127.0.0.1`. An IP ban may affect every player using the tunnel. Use account-based access controls such as the server allowlist.
+- No dedicated Spigot BuildTools, Pufferfish, BungeeCord/Waterfall, Bedrock or Geyser/Floodgate setup. Bukkit-compatible plugins use Paper/Purpur/Folia. Folia requires declared plugin support. NeoForge's separate 1.20.1 artifact is unsupported.
 - CPU/process memory and status player counts use actual measurements. TPS/MSPT/JVM internals require additional instrumentation. Player management uses server commands.
 - Restart schedules, advanced Java executable overrides, managed cache cleanup, merged provider search and richer mod-version comparisons remain future work.
 - Imports use executable JARs rather than arbitrary launcher scripts. Disposable validation isolates normal world/player data but cannot sandbox third-party code from the current user's filesystem/network permissions.

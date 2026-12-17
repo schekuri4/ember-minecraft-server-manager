@@ -1,21 +1,26 @@
 # Ember — Minecraft Server Manager
 
-A Windows desktop app for creating and managing **Minecraft Java Edition servers, modpacks, mods and plugins**. Share a server through playit.gg without port forwarding, browse Modrinth and CurseForge, manage Java and schedule live backups to Google Drive.
+Ember is a desktop app for **Windows and macOS** that manages Minecraft Java Edition servers, modpacks, mods and plugins. Share a server through playit.gg without port forwarding, browse Modrinth and CurseForge, manage Java and schedule live backups to Google Drive.
 
-**[Download for Windows](https://github.com/schekuri4/ember-minecraft-server-manager/releases/latest)** · [Release notes](CHANGELOG.md) · [Report an issue](https://github.com/schekuri4/ember-minecraft-server-manager/issues)
+**[Download for Windows and macOS](https://github.com/schekuri4/ember-minecraft-server-manager/releases/latest)** · [Release notes](CHANGELOG.md) · [Report an issue](https://github.com/schekuri4/ember-minecraft-server-manager/issues)
 
 ![Ember Minecraft Server Manager home screen with server controls and Modrinth modpack discovery](docs/screenshots/home.png)
 
 ## Download and get started
 
-Download **0.3.4** for **Windows x64**. See [live modpack results](docs/MODPACK_TESTS_0.3.4.md) for the exact releases tested on Modrinth and CurseForge.
+Choose **Ember 0.4.0** for your computer. On a Mac, open **Apple menu → About This Mac** and check the chip or processor.
 
-| Download | Use |
-| --- | --- |
-| [Ember Setup 0.3.4](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.3.4/Ember-Setup-0.3.4-x64.exe) | Install Ember for your Windows user |
-| [Ember Portable 0.3.4](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.3.4/Ember-Portable-0.3.4-x64.exe) | Run directly and keep your settings between launches |
+| Computer | Recommended download | Alternative |
+| --- | --- | --- |
+| Windows x64 | [Setup (.exe)](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.4.0/Ember-Setup-0.4.0-x64.exe) | [Portable (.exe)](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.4.0/Ember-Portable-0.4.0-x64.exe) |
+| Mac with Apple silicon (M-series) | [Apple silicon (.dmg)](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.4.0/Ember-0.4.0-mac-arm64.dmg) | [Apple silicon (.zip)](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.4.0/Ember-0.4.0-mac-arm64.zip) |
+| Mac with an Intel processor | [Intel (.dmg)](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.4.0/Ember-0.4.0-mac-x64.dmg) | [Intel (.zip)](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.4.0/Ember-0.4.0-mac-x64.zip) |
 
-This is an early, unsigned release. Windows may show an unknown-publisher warning. The production executable and portable launcher have smoke-test evidence; the NSIS install/uninstall workflow has not yet been verified in an isolated Windows environment. See [test results](TEST_RESULTS.md).
+**Windows** users can run Setup or launch Portable directly. The executables are unsigned, so Windows may show an unknown-publisher warning.
+
+**Mac** users can open the DMG and drag Ember into Applications, or unzip the archive and move Ember there. The Mac app uses an ad hoc signature and has no Apple notarization. macOS may block the first launch. Review [Apple’s guidance](https://support.apple.com/en-us/102445) and the [release checksums](https://github.com/schekuri4/ember-minecraft-server-manager/releases/download/v0.4.0/SHA256SUMS.txt) before proceeding. On Apple silicon, packs using managed Java 8 or 16 may need Rosetta 2.
+
+See the [platform test results](TEST_RESULTS.md) and [previous Windows modpack runs](docs/MODPACK_TESTS_0.3.4.md) for the scope of testing.
 
 1. Open Ember and choose **Create server** or **Discover Modpacks**.
 2. Select the software or pack, Minecraft version and release. Ember downloads the required files and manages Java without changing your system Java or PATH.
@@ -25,7 +30,7 @@ Servers bind to `127.0.0.1` by default. LAN access requires deliberately changin
 
 ### Accept the EULA once
 
-Ember asks for each server by default. To make a single choice for future servers, open **Settings → Minecraft EULA**, read the agreement, check the box and choose **Accept for new servers**. Ember saves your choice on this PC. You still decide when to start each server.
+Ember asks for each server by default. To make a single choice for future servers, open **Settings → Minecraft EULA**, read the agreement, check the box and choose **Accept for new servers**. Ember saves your choice on this computer. You still decide when to start each server.
 
 Choose **Ask each time** to turn it off. The preference applies to new Minecraft servers, modpack installs and duplicates created while it is enabled. It leaves existing servers, imports and restores alone.
 
@@ -58,10 +63,12 @@ On a mod's **About** tab, **Popular modpacks with this mod** shows up to three i
 
 ## Share a Minecraft server without port forwarding
 
-1. Go to **Settings → playit.gg → Set up playit.gg**. Ember downloads and verifies the [official Windows agent](https://github.com/playit-cloud/playit-agent/releases/tag/v2.1.0). Sign in on playit.gg and approve Ember in your browser. You can also start setup from the server creation form.
+1. Go to **Settings → playit.gg → Set up playit.gg**. Ember downloads and verifies the [official agent for your platform](https://github.com/playit-cloud/playit-agent/releases/tag/v2.1.0). Sign in on playit.gg and approve Ember in your browser. You can also start setup from the server creation form.
 2. In **Reusable tunnels**, choose **Reserve up to 4**. Ember counts existing ports first. A [free playit.gg account](https://playit.gg/support/playit-premium/) has four ports across the account. Each Minecraft Java tunnel uses one. You can also reserve just one on demand with **Automatic** at startup.
 3. Click **Start** on a server. Pick **Private**, **Automatic** or a specific available tunnel, then check the **Local port**. A port from 1024 through 65535 can be saved here. The public address and any public port come from playit.gg. Keep online authentication enabled and the bind address set to `127.0.0.1` for sharing.
-4. Keep Ember open. When **Tunnel ready** appears, use **Copy IP** on the server card or **Copy public address** in Overview. Give the full address to players for **Multiplayer → Add Server** in Minecraft Java Edition. If Windows blocks copying, Ember selects the text for manual copying with Ctrl+C.
+4. Keep Ember open. When **Tunnel ready** appears, use **Copy IP** on the server card or **Copy public address** in Overview. Give the full address to players for **Multiplayer → Add Server** in Minecraft Java Edition. If automatic copying fails, copy the selected text with Ctrl+C on Windows or Command+C on macOS.
+
+On macOS, players joining through playit.gg may all appear as `127.0.0.1` in server logs. Use the player allowlist for private games. IP bans can affect everyone on the tunnel.
 
 ![Choosing an available tunnel and local port in the Start server dialog, using example addresses](docs/screenshots/tunnel-picker.png)
 
@@ -75,11 +82,11 @@ On a mod's **About** tab, **Popular modpacks with this mod** shows up to three i
 
 **Existing addresses.** Ember recovers its own reservations from the linked agent. For a separate, compatible Minecraft Java tunnel on that agent, choose **Use in Ember** to add it to automatic selection. Removing an imported tunnel from Ember keeps it on playit.gg.
 
-**Giving up an address.** In **Settings → playit.gg**, choose **Release** on an unused Ember tunnel and confirm. This permanently gives up that address. **Disconnect playit.gg** stops Ember’s agent, clears sharing preferences and removes its encrypted key from this PC. Manage remaining reservations in your [playit.gg account](https://playit.gg/account/tunnels).
+**Giving up an address.** In **Settings → playit.gg**, choose **Release** on an unused Ember tunnel and confirm. This permanently gives up that address. **Disconnect playit.gg** stops Ember’s agent, clears sharing preferences and removes its encrypted key from this computer. Manage remaining reservations in your [playit.gg account](https://playit.gg/account/tunnels).
 
 The playit.gg agent connects as soon as you approve Ember and reconnects whenever Ember opens. Look for **Agent online** in Settings, even when all Minecraft servers are stopped. The agent stays connected while Ember is open. Each game still needs its own sharing switch and a successful start before it can accept players.
 
-If the browser says **Agent is offline** after approving 0.2.0, close the old app and open 0.3.4. Ember will reuse the saved approval. If approval is still pending, choose **Reopen browser**. If sharing fails, check email verification and available agent and tunnel slots on playit.gg, then choose **Retry connection**. Ember uses a dedicated agent. Leave existing standalone agents and their secrets separate.
+If the browser says **Agent is offline** after approving 0.2.0, close the old app and open the latest version. Ember will reuse the saved approval. If approval is still pending, choose **Reopen browser**. If sharing fails, check email verification and available agent and tunnel slots on playit.gg, then choose **Retry connection**. Ember uses a dedicated agent. Leave existing standalone agents and their secrets separate.
 
 ## Delete or recover a server
 
@@ -102,7 +109,7 @@ Some provider files prohibit automated downloads or lack an authorized server re
 ## Google Drive backups
 
 1. Install and sign in to the official [Google Drive for desktop app](https://support.google.com/drive/answer/10838124?hl=en).
-2. In **Settings > Google Drive**, use **Connect Drive folder** for a single detected location, or **Choose folder** for an already-synchronized mirrored or account folder.
+2. In **Settings > Google Drive**, use **Choose folder** to select a folder that Drive already syncs. Windows also supports **Connect Drive folder** for a single detected location. Folder syncing on macOS still needs a live test.
 3. Set the automatic backup interval and save. It defaults to **60 minutes**, accepts **5–43,200 minutes**, and includes every server while Ember is open.
 
 Ember keeps the **latest five verified Drive copies per server** in `Ember Backups/<server ID>/`. A new copy has to pass verification before an older one can be removed. Ember leaves unrelated files, modified ZIPs and older copies without a verifiable Ember record alone. If cleanup fails, the app shows a warning and retries after the next copy. Local backup retention is independent.
@@ -117,11 +124,11 @@ Google Drive for desktop handles synchronization. **Copied / sync pending** conf
 
 Live backups keep players connected. Where supported, Ember coordinates world saving, copies files into staging and restores automatic saving before compression or transfer. Folia, custom servers and proxies use a per-file fallback with consistency notes. Active mod/plugin databases and player files may continue changing, so a live backup is not a guarantee that every file represents the same instant. Restoring or changing installed mods/configuration requires a stopped server.
 
-Software and pack runtime checks cover specific recorded releases, not every mod combination. A successful installation is separate from runtime verification. Known pack conflicts, unsupported metadata and restricted downloads can prevent installation or launch; see [known issues](KNOWN_ISSUES.md). Mods, plugins and Java installers execute third-party code: use sources you trust. Other operating systems and architectures are unverified.
+Software and pack runtime checks cover specific recorded releases, not every mod combination. A successful installation is separate from runtime verification. Known pack conflicts, unsupported metadata and restricted downloads can prevent installation or launch; see [known issues](KNOWN_ISSUES.md). Mods, plugins and Java installers execute third-party code. Use sources you trust.
 
 ## Build from source
 
-Use **Node.js 24+** on Windows. Packaged releases do not require Node.js.
+Use **Node.js 24+** on Windows or macOS. Packaged releases do not require Node.js.
 
 ```sh
 git clone https://github.com/schekuri4/ember-minecraft-server-manager.git
@@ -130,7 +137,7 @@ npm ci
 npm run dev
 ```
 
-Run `npm run typecheck`, `npm test`, `npm run build` and `npm run test:e2e` for validation. Use `npm run package` to build Windows setup and portable artifacts. Development test profiles stay under `.local/`; `EMBER_DATA_DIR` selects a separate application profile.
+Run `npm run typecheck`, `npm test`, `npm run build` and `npm run test:e2e` for validation. Use `npm run package` on Windows for Setup and Portable or `npm run package:mac` on macOS for DMG and ZIP. The [Desktop packages workflow](.github/workflows/desktop-packages.yml) builds each target on its own runner. Development test profiles stay under `.local/`. Set `EMBER_DATA_DIR` to select a separate application profile.
 
 See the [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and [test results](TEST_RESULTS.md). Report bugs through [GitHub Issues](https://github.com/schekuri4/ember-minecraft-server-manager/issues) with the Ember version, server software/pack release and relevant error text. Remove credentials and personal information from attached logs.
 

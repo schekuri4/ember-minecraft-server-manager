@@ -1,5 +1,21 @@
 ﻿# Test evidence
 
+## 0.4.0 Windows and macOS release, December 16, 2026
+
+The [native release builds](https://github.com/schekuri4/ember-minecraft-server-manager/actions/runs/49974303600) use commit [b059503](https://github.com/schekuri4/ember-minecraft-server-manager/commit/b059503f738ead47e2c24a3cd604ce48343ce404). The table separates automated desktop checks from live Minecraft hosting.
+
+| Runner | Vitest passed / skipped | Electron workflows passed | Download checks |
+| --- | --- | --- | --- |
+| Windows x64 | 1,081 / 33 | 9 | Setup installed silently on a clean runner. The installed app opened, and Portable launched and restarted. |
+| Apple silicon, macOS 15 | 1,104 / 10 | 9 | The mounted DMG and extracted ZIP both launched the arm64 app. |
+| Intel, macOS 15 | 1,104 / 10 | 9 | The mounted DMG and extracted ZIP both launched the x86_64 app. |
+
+- Each runner built the production app with Node.js 24. The package checks verified version, architecture, fresh profile, first-run UI, IPC, SQLite WASM and packaged code. A separate scan of all three application archives found matching compiled application code and no recognized credential literals. The Mac jobs also verified disk image checksums and ad hoc signatures, and compared the application archives across formats.
+- A local Windows rerun passed 1,080 unit tests with 34 skipped, all nine Electron workflows and 53 checks on the application extracted from the actual 0.4.0 Setup download. The executable, app archive and SQLite WASM were byte-identical in Setup and Portable.
+- Two early Windows test requests failed when Fetch rejected temporary loopback ports. The tests now use a native HTTP client. An Intel Mac run also caught a check that read the sharing switch before the saved state arrived. The test now waits for the state after each click and checks it across a restart.
+- [PR #2](https://github.com/schekuri4/ember-minecraft-server-manager/pull/2) reports live tests on one Apple silicon Mac with Temurin 8, 11, 16, 17, 21 and 25, a Vanilla server and a same-computer playit.gg join. The release workflow launches Ember without starting game servers or connecting accounts. New live Intel hosting, remote tunnel joins, Mac CurseForge installs and Mac Drive sync remain unverified.
+- Windows builds are unsigned. The Mac app has no Apple Developer ID signature or notarization. Automated launches do not exercise browser download quarantine or a first-run Gatekeeper prompt. Windows upgrade and uninstall flows remain untested.
+
 ## 0.3.4 ranked modpacks on Windows x64, December 16, 2026
 
 - [The complete report](docs/MODPACK_TESTS_0.3.4.md) records 125 listings each from Modrinth and CurseForge, sorted by downloads without a game or loader filter. One release per eligible listing was selected. This sample excludes older releases of the same listing.

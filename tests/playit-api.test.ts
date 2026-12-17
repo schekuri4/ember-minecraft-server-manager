@@ -281,12 +281,23 @@ describe('playit.gg provider boundaries', () => {
     const res = await post('/proto/register', {
       agent_version: null,
       proto_version: 2,
-      platform: 'windows',
+      platform: process.platform === 'darwin' ? 'macos' : 'windows',
       client_addr: '192.0.2.4:41222',
       tunnel_addr: '192.0.2.1:5525',
       version: { variant_id: randomUUID(), version_major: 2, version_minor: 1, version_patch: 0 },
     });
     expect((await res.json()).data.key === reply).toBe(true);
+    expect(paths).toEqual(['/agents/routing/get', '/proto/register']);
+    // An agent must report the system it actually runs on.
+    const other = await post('/proto/register', {
+      agent_version: null,
+      proto_version: 2,
+      platform: process.platform === 'darwin' ? 'windows' : 'macos',
+      client_addr: '192.0.2.4:41222',
+      tunnel_addr: '192.0.2.1:5525',
+      version: { variant_id: randomUUID(), version_major: 2, version_minor: 1, version_patch: 0 },
+    });
+    expect(other.status).toBe(502);
     expect(paths).toEqual(['/agents/routing/get', '/proto/register']);
   });
   it('retains distinct player loopback sources and closes active connections on demand', async () => {
@@ -304,11 +315,15 @@ describe('playit.gg provider boundaries', () => {
       await once(closed, 'close');
       relay.allow(port);
       const accepted = once(echo, 'connection');
-      const c = createConnection({ host: '127.0.0.1', port: relay.port, localAddress: '127.25.0.99' });
+      // Windows and Linux answer on all of 127.0.0.0/8. macOS only answers on
+      // 127.0.0.1 unless aliases are added, and playitd then uses that address
+      // for every player.
+      const player = process.platform === 'darwin' ? '127.0.0.1' : '127.25.0.99';
+      const c = createConnection({ host: '127.0.0.1', port: relay.port, localAddress: player });
       const msg = once(c, 'data');
       c.write('ping');
       expect((await msg)[0].toString()).toBe('ping');
-      expect((await accepted)[0].remoteAddress).toBe('127.25.0.99');
+      expect((await accepted)[0].remoteAddress).toBe(player);
       const end = once(c, 'close');
       relay.block();
       await end;

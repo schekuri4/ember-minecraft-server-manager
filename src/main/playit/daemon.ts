@@ -6,6 +6,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { ensurePlayitBinary } from "./binary";
+import { createUnixEndpoint, type UnixEndpoint } from "./unix-endpoint";
 
 interface ActiveTunnel {
   id: string;
@@ -13,6 +14,13 @@ interface ActiveTunnel {
 }
 type Listener = (running: boolean, error?: string, tunnels?: ActiveTunnel[]) => void;
 const newPipe = () => "\\\\.\\pipe\\ember-playit-" + randomUUID();
+
+// Windows uses named pipes. Elsewhere a short private folder holds a Unix socket
+// and a FIFO that delivers the token.
+async function createEndpoint(token: string, signal: AbortSignal): Promise<Pick<UnixEndpoint, "socket" | "secret"> & { close?: UnixEndpoint["close"] }> {
+  if (process.platform === "win32") return { socket: newPipe(), secret: await serveToken(token, signal) };
+  return createUnixEndpoint(token, signal);
+}
 const ipcVersion = 3;
 class DaemonError extends Error {}
 
@@ -138,7 +146,7 @@ async function monitor(pipe: string, pid: number, signal: AbortSignal, report: L
 
 export class PlayitDaemon {
   private installation?: { abort: AbortController; promise: Promise<string> };
-  private session?: { abort: AbortController; child?: ChildProcess };
+  private session?: { abort: AbortController; child?: ChildProcess; endpoint?: { close?: UnixEndpoint["close"] } };
   private stopping?: Promise<void>;
 
   constructor(private root: string) {}
@@ -176,8 +184,8 @@ export class PlayitDaemon {
       if (this.stopping) await this.stopping;
       const exe = await this.binary(signal);
       signal.throwIfAborted();
-      const pipe = newPipe();
-      const secret = await serveToken(token, signal);
+      const { socket: pipe, secret, close } = await createEndpoint(token, signal);
+      this.session.endpoint = { close };
       signal.throwIfAborted();
       const cwd = path.dirname(exe);
       const child = spawn(
@@ -226,10 +234,19 @@ export class PlayitDaemon {
     if (child?.pid && child.exitCode === null && child.signalCode === null) {
       exited = once(child, "exit", { signal: AbortSignal.timeout(5000) });
       child.kill();
+      // Windows terminates at once. Elsewhere give the agent a moment to exit
+      // cleanly, then make sure it cannot outlive Ember.
+      const force = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, 3000);
+      force.unref();
+      void exited.then(() => clearTimeout(force), () => clearTimeout(force));
     }
+    // Remove the private endpoint only after the child is gone.
+    const cleanup = Promise.allSettled([exited]).then(() => session?.endpoint?.close?.());
     // The manager may call stop() again from an error callback. Hold relay
     // reservations through the same child exit in every caller.
-    const pending = Promise.allSettled([this.stopping, exited, installation?.promise]).then(() => {});
+    const pending = Promise.allSettled([this.stopping, cleanup, installation?.promise]).then(() => {});
     this.stopping = pending;
     await pending;
     if (this.stopping === pending) this.stopping = undefined;

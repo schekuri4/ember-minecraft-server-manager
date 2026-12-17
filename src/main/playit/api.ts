@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { playitPlatform } from './platform';
 
 // Public agent API used by playit-cloud's Minecraft plugin. Only send the
 // agent key to the fixed HTTPS origin, never to redirects or the renderer.
@@ -270,7 +271,8 @@ export class PlayitApi {
       .object({
         agent_version: z.null().optional(),
         proto_version: z.literal(2),
-        platform: z.literal('windows'),
+        // The agent reports the system it runs on: 'windows' or 'macos'.
+        platform: z.literal(playitPlatform() ?? 'windows'),
         version: z.object({
           variant_id: uuid,
           version_major: z.number().int(),

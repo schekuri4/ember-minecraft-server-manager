@@ -15,7 +15,9 @@
                     "test:e2e":  "playwright test",
                     "start":  "electron .",
                     "package":  "npm run build \u0026\u0026 electron-builder --win nsis portable --publish never",
-                    "package:dir":  "npm run build \u0026\u0026 electron-builder --dir --publish never"
+                    "package:dir":  "npm run build \u0026\u0026 electron-builder --dir --publish never",
+                    "package:mac":  "npm run build \u0026\u0026 electron-builder --mac --publish never",
+                    "package:mac:app":  "npm run build \u0026\u0026 electron-builder --mac dir --publish never"
                 },
     "dependencies":  {
                          "@iarna/toml":  "^2.2.5",
@@ -36,7 +38,6 @@
                      },
     "devDependencies":  {
                             "@playwright/test":  "^1.58.0",
-                            "@rolldown/binding-win32-x64-msvc":  "^1.4.0",
                             "@types/node":  "^22.10.0",
                             "@types/pidusage":  "^2.0.5",
                             "@types/react":  "^19.0.0",
@@ -89,6 +90,30 @@
                                          ],
                               "icon":  "assets/icon.ico",
                               "signAndEditExecutable":  true
+                          },
+                  "mac":  {
+                              "category":  "public.app-category.utilities",
+                              "icon":  "assets/icon.png",
+                              "identity":  "-",
+                              "hardenedRuntime":  false,
+                              "gatekeeperAssess":  false,
+                              "artifactName":  "Ember-${version}-mac-${arch}.${ext}",
+                              "target":  [
+                                             {
+                                                 "target":  "dmg",
+                                                 "arch":  [
+                                                              "arm64",
+                                                              "x64"
+                                                          ]
+                                             },
+                                             {
+                                                 "target":  "zip",
+                                                 "arch":  [
+                                                              "arm64",
+                                                              "x64"
+                                                          ]
+                                             }
+                                         ]
                           },
                   "nsis":  {
                                "oneClick":  false,
